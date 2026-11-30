@@ -21,6 +21,14 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block is different from the regular VRC in that CLOSING must be permitted. *)
 (* Implemented for the funky valve 04 on LAMP *)
+
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(iq_stValve) THEN
+    RETURN;
+END_IF
+
 IF NOT iq_stValve.xOPN_OK and NOT tonOvrd.Q THEN
 iq_stValve.pv_xOPN_SW := FALSE;
 END_IF

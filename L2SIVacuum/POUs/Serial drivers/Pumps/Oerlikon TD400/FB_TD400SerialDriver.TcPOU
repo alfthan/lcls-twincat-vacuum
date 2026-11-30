@@ -41,6 +41,21 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block performs serial transactions with a Oerlikon TD400 Pump controller *)
+
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference raises the fault outputs here and returns instead of
+   causing an invalid-reference access violation inside a library call. *)
+IF NOT __ISVALIDREF(iq_stSerialRXBuffer)
+    OR NOT __ISVALIDREF(iq_stSerialTXBuffer)
+    OR NOT __ISVALIDREF(iq_stControl) THEN
+    q_xDone := FALSE;
+    q_xError := TRUE;
+    q_xTimeout := FALSE;
+    q_sResult := 'Invalid ComBuffer reference: check the serial RX/TX buffer wiring.';
+    iStep := 0;
+    RETURN;
+END_IF
+
 //Wait until all needed parameters received to enable control to set frequency
 IF q_stStatus.wMinSetpointFreq_P19 <> 0 AND q_stStatus.wMaxSetpointFreq_P18 <> 0 AND q_stStatus.wSetpointFreq_P24 <> 0 THEN
     //On first pass update Set frequency parameter with value from controller

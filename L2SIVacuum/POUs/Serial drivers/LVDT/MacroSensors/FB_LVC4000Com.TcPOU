@@ -29,6 +29,16 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This program is called from Serial PTM IO *)
 
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(iq_astLVC4000)
+    OR NOT __ISVALIDREF(afbLVC4000SerialDriver)
+    OR NOT __ISVALIDREF(SerialRXBuffer)
+    OR NOT __ISVALIDREF(SerialTXBuffer) THEN
+    RETURN;
+END_IF
+
 i_iQty := MIN(i_iQty, gcMaxLVC4000);
 
 (* scan the units one at a time *)

@@ -19,6 +19,14 @@ END_VAR
     <Implementation>
       <ST><![CDATA[(* This program is called from Serial PTM IO *)
 
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(SerialRXBuffer)
+    OR NOT __ISVALIDREF(SerialTXBuffer) THEN
+    RETURN;
+END_IF
+
 (* scan the pumps one at a time *)//MG???
 fbTD20SerialDriver(
     i_xExecute:= TRUE,

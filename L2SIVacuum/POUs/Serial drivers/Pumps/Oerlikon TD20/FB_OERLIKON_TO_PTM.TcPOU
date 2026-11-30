@@ -11,6 +11,14 @@ END_VAR
       <ST><![CDATA[(* This function block is used to map the IO points from the Oerlikon structures
 to the generic turbo structures *)
 
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(iq_stPTM)
+    OR NOT __ISVALIDREF(iq_stOerlikon_stat) THEN
+    RETURN;
+END_IF
+
 (* Readbacks *)
 iq_stPTM.i_xAccel := iq_stOerlikon_stat.wStatusWord.4;
 iq_stPTM.i_xDecel := iq_stOerlikon_stat.wStatusWord.5;

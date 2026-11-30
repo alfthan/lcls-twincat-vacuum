@@ -12,6 +12,16 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block is used to map the IO points from the Oerlikon TD400 structures
 to the generic turbo structures *)
+
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(iq_stPTM)
+    OR NOT __ISVALIDREF(iq_stTD400Status)
+    OR NOT __ISVALIDREF(iq_stTD400Control) THEN
+    RETURN;
+END_IF
+
 //Use this function to map IO as a temporary solution if we don't change method FB_PTM_TurboDrive.M_Serial_IO and ST_LeyboldPTM structure
 
 (* Readbacks *)

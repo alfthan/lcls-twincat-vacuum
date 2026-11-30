@@ -13,6 +13,15 @@ END_VAR
       <ST><![CDATA[(* This function block is used to map the IO points from the pfeiffer structures
 to the generic turbo structures *)
 
+(* Entry guard: validate every VAR_IN_OUT reference before it is dereferenced.
+   An unconnected reference makes this block return immediately instead of
+   dereferencing invalid memory or handing it to a library call. *)
+IF NOT __ISVALIDREF(iq_stPTM)
+    OR NOT __ISVALIDREF(iq_stPfeiffer_ctrl)
+    OR NOT __ISVALIDREF(iq_stPfeiffer_stat) THEN
+    RETURN;
+END_IF
+
 (* Controls *)
 iq_stPfeiffer_ctrl.xPumpingStation_010 := iq_stPTM.q_RunDO;
 iq_stPfeiffer_ctrl.xMotorPump_023 := 1; //Setting always true because parameter 10 alone can enable/disable the pump
