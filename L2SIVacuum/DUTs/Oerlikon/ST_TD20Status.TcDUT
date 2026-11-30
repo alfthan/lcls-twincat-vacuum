@@ -1,65 +1,70 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_TD20Status" Id="{4114394e-9b7d-4381-aa92-5499001256f3}">
-    <Declaration><![CDATA[TYPE ST_TD20Status :  (* Serial communication defined in Oerlikon Leybold Manual 17200048 *)
+    <Declaration><![CDATA[TYPE ST_TD20Status :  (* Serial communication defined in Oerlikon Leybold Manual 17200048
+Every member holds the raw WORD the controller returns for the TD20 parameter named by its
+_Pnn suffix; the member comment states the quantity, its engineering unit and the raw-count
+scaling, because the WORDs are NOT scaled by this library. *)
 STRUCT
-    /// Received Status Word
+    /// Received status word; packed TD20 status bit field, bit 4 = accelerating, bit 5 = decelerating,
+    /// bit 7 = temperature warning, bit 10 = at speed, bit 15 = remote control enabled; dimensionless (no unit)
     wStatusWord: WORD;
-    /// Current stator frequency
+    /// Current stator frequency in Hz; raw P3 WORD, 1 count = 1 Hz
     {attribute 'pytmc' := '
     pv: Frequency;
     io: i;
     '}
     wFrequency_P3: WORD;
-    /// Current intermediate circuit voltage
+    /// Current intermediate circuit (DC link) voltage in V; raw P4 WORD, 1 count = 0.1 V
+    /// (multiply by 0.1 to obtain volts)
     {attribute 'pytmc' := '
     pv: Voltage;
     io: i;
     '}
     wVoltage_P4: WORD;
-    /// Current motor current
+    /// Current motor current in A; raw P5 WORD, 1 count = 0.1 A (multiply by 0.1 to obtain amperes)
     {attribute 'pytmc' := '
     pv: MotorCurrent;
     io: i;
     '}
     wMotorCurrent_P5: WORD;
-    /// Current frequency converter temperature
+    /// Current frequency converter temperature in °C; raw P11 WORD, 1 count = 1 °C
     {attribute 'pytmc' := '
     pv: Temperature;
     io: i;
     '}
     wConverterTemp_P11: WORD;
-    /// Critical frequency
+    /// Critical (avoid-band) stator frequency in Hz; raw P20 WORD, 1 count = 1 Hz
     {attribute 'pytmc' := '
     pv: CriticalFrequency;
     io: i;
     '}
     wCriticalFreq_P20: WORD;
-    /// Max. Current Factor
+    /// Maximum motor current factor in % of the rated motor current; raw P21 WORD, 1 count = 1 %
     {attribute 'pytmc' := '
     pv: MaxCurrentFactor;
     io: i;
     '}
     wMaxCurrentFactor_P21: WORD;
-    /// Setpoint Frequecy
+    /// Stator frequency setpoint in Hz; raw P24 WORD, 1 count = 1 Hz
     {attribute 'pytmc' := '
     pv: SetPointFreq;
     io: i;
     '}
     wSetpointFreq_P24: WORD;
-    /// Max. run up time
+    /// Maximum run-up time in s; raw P32 WORD, 1 count = 1 s
     {attribute 'pytmc' := '
     pv: MaxRunUpTime;
     io: i;
     '}
     wMaxRunUpTime_P32: WORD;
-    /// Current pump temperature
+    /// Current pump (bearing) temperature in °C; raw P127 WORD, 1 count = 1 °C
     {attribute 'pytmc' := '
     pv: PumpTemp;
     io: i;
     '}
     wPumpTemp_P127: WORD;
-    /// most recent error code
+    /// Most recent error code; dimensionless TD20 error number (no unit), see manual 17200048
     {attribute 'pytmc' := '
     pv: ErrorCode;
     io: i;
