@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_MKS909_Test" Id="{55339a2d-7744-4bcf-ac56-5803dd03cef8}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test for FB_MKS909 and its interlock function F_MKS909_ILK.
+
+Usage: instantiate in PRG_Test next to the other suites; TcUnit drives the suite cyclically and
+the case numbers below are PLC cycles, not milliseconds (the test task runs at 10 ms).
+
+Objectives:
+- an ion gauge cannot be switched on while the external interlock permit is not satisfied;
+- the HV follows the EPICS switch once the permit is granted;
+- losing the permit drops the HV and forgets the switch request;
+- F_MKS909_ILK applies the protection setpoint and rejects an invalid process reading.
+
+History: 2026-11-30 - created with the interlock externalization of FB_MKS909 (audit finding #1497). *)
+
+FUNCTION_BLOCK FB_MKS909_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    fb_MKS909 : FB_MKS909; // Device under test
+    PG : ST_VG; // Associated process gauge handed to the device block
+    stILK_IG : ST_VG; // Ion gauge copy used to exercise F_MKS909_ILK
+    stILK_PG : ST_VG; // Process gauge copy used to exercise F_MKS909_ILK
+    xPermit : BOOL; // Interlock verdict handed to the device block
+    xILKResult : BOOL; // Result of the last F_MKS909_ILK evaluation
+    cycle : INT := 0; // Test cycle counter
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_ILKFunction();
+M_Interlock();
+cycle := cycle + 1;]]></ST>
+    </Implementation>
+    <Method Name="M_ILKFunction" Id="{f7689576-de7a-4938-b7ff-412e61bf4c3a}">
+      <Declaration><![CDATA[METHOD M_ILKFunction
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* F_MKS909_ILK is a pure function, so its cases run once in the first cycle *)
+IF THIS^.cycle = 0 THEN
+
+    (* Below the protection setpoint with a valid reading: interlock satisfied *)
+    TEST('MKS909_ILK_Below_Setpoint');
+    THIS^.stILK_IG.rPRO_SP := 1E-3;
+    THIS^.stILK_PG.rPRESS := 1E-6;
+    THIS^.stILK_PG.xPRESS_OK := TRUE;
+    THIS^.xILKResult := F_MKS909_ILK(i_stIG := THIS^.stILK_IG, i_stPG := THIS^.stILK_PG);
+    AssertTrue(THIS^.xILKResult, 'F_MKS909_ILK not satisfied below the protection setpoint');
+    TEST_FINISHED_NAMED('MKS909_ILK_Below_Setpoint');
+
+    (* Above the protection setpoint: interlock not satisfied *)
+    TEST('MKS909_ILK_Above_Setpoint');
+    THIS^.stILK_PG.rPRESS := 1E-2;
+    THIS^.stILK_PG.xPRESS_OK := TRUE;
+    THIS^.xILKResult := F_MKS909_ILK(i_stIG := THIS^.stILK_IG, i_stPG := THIS^.stILK_PG);
+    AssertFalse(THIS^.xILKResult, 'F_MKS909_ILK satisfied above the protection setpoint');
+    TEST_FINISHED_NAMED('MKS909_ILK_Above_Setpoint');
+
+    (* The setpoint belongs to the caller: raising it re-permits the same pressure *)
+    TEST('MKS909_ILK_Caller_Setpoint');
+    THIS^.stILK_IG.rPRO_SP := 5E-2;
+    THIS^.xILKResult := F_MKS909_ILK(i_stIG := THIS^.stILK_IG, i_stPG := THIS^.stILK_PG);
+    AssertTrue(THIS^.xILKResult, 'F_MKS909_ILK ignored the caller protection setpoint');
+    TEST_FINISHED_NAMED('MKS909_ILK_Caller_Setpoint');
+
+    (* Invalid process reading never permits the gauge *)
+    TEST('MKS909_ILK_Invalid_Reading');
+    THIS^.stILK_PG.xPRESS_OK := FALSE;
+    THIS^.xILKResult := F_MKS909_ILK(i_stIG := THIS^.stILK_IG, i_stPG := THIS^.stILK_PG);
+    AssertFalse(THIS^.xILKResult, 'F_MKS909_ILK satisfied with an invalid process reading');
+    TEST_FINISHED_NAMED('MKS909_ILK_Invalid_Reading');
+
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Interlock" Id="{2a1f6b1d-6d8f-4d0c-9c47-6c4b1f7f2c31}">
+      <Declaration><![CDATA[METHOD M_Interlock
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('MKS909_Interlock_Permit_Required');
+TEST('MKS909_Interlock_Permit_Granted');
+TEST('MKS909_Interlock_Permit_Lost');
+
+CASE THIS^.cycle OF
+
+    1:
+    (* Operator switches the gauge on while the site interlock permit is not satisfied *)
+    THIS^.PG.rPRESS := 1E-6;
+    THIS^.PG.xPRESS_OK := TRUE;
+    THIS^.xPermit := FALSE;
+    THIS^.fb_MKS909.IG.xHV_SW := TRUE;
+    THIS^.fb_MKS909(PG := THIS^.PG, i_xILKPermit := THIS^.xPermit);
+
+    2:
+    AssertFalse(THIS^.fb_MKS909.IG.xILKOk, 'MKS909 xILKOk set without an interlock permit');
+    AssertFalse(THIS^.fb_MKS909.IG.q_xHV_DIS, 'MKS909 HV enabled without an interlock permit');
+    TEST_FINISHED_NAMED('MKS909_Interlock_Permit_Required');
+
+    3:
+    (* The site interlock (F_MKS909_ILK) is satisfied and wired to the permit, switch on again *)
+    THIS^.xPermit := F_MKS909_ILK(i_stIG := THIS^.fb_MKS909.IG, i_stPG := THIS^.PG);
+    THIS^.fb_MKS909.IG.xHV_SW := TRUE;
+    THIS^.fb_MKS909(PG := THIS^.PG, i_xILKPermit := THIS^.xPermit);
+
+    4:
+    AssertTrue(THIS^.fb_MKS909.IG.xILKOk, 'MKS909 xILKOk not set with the interlock permit');
+    AssertTrue(THIS^.fb_MKS909.IG.q_xHV_DIS, 'MKS909 HV not enabled with the interlock permit');
+    TEST_FINISHED_NAMED('MKS909_Interlock_Permit_Granted');
+
+    5:
+    (* Permit withdrawn while the HV was enabled *)
+    THIS^.xPermit := FALSE;
+    THIS^.fb_MKS909(PG := THIS^.PG, i_xILKPermit := THIS^.xPermit);
+
+    6:
+    AssertFalse(THIS^.fb_MKS909.IG.xILKOk, 'MKS909 xILKOk still set after the permit was lost');
+    AssertFalse(THIS^.fb_MKS909.IG.q_xHV_DIS, 'MKS909 HV still enabled after the permit was lost');
+    AssertFalse(THIS^.fb_MKS909.IG.xHV_SW, 'MKS909 kept the switch request after the permit was lost');
+    TEST_FINISHED_NAMED('MKS909_Interlock_Permit_Lost');
+
+END_CASE]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

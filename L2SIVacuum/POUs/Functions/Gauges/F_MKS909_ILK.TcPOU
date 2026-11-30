@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_MKS909_ILK" Id="{361fd643-0170-49b9-8d2c-9b95df447db7}" SpecialFunc="None">
+    <Declaration><![CDATA[(* MKS 909 ion gauge interlock: the gauge may run only while the process pressure it is
+exposed to is at or below the ion gauge protection setpoint and that reading is valid.
+
+Usage: this function holds the pressure protection condition that FB_MKS909 must not embed. Wire
+it - or any site specific interlock logic - to the device block's permit input:
+
+    fb_MKS909(PG := PG, i_xILKPermit := F_MKS909_ILK(i_stIG := fb_MKS909.IG, i_stPG := PG));
+
+The caller owns the protection setpoint and hysteresis on the ion gauge struct (rPRO_SP), so
+different sites can tune the condition without touching the device block.
+
+Objectives:
+- return TRUE (interlock satisfied) only for a valid reading at or below the protection setpoint;
+- the function is stateless, so it never holds the permit on its own and a lost reading drops it;
+- fail safe: an invalid or missing reading returns FALSE.
+
+History: 2026-11-30 - created, extracted from FB_MKS909 (audit finding #1497). *)
+
+FUNCTION F_MKS909_ILK : BOOL (* TRUE when the ion gauge interlock is satisfied *)
+VAR_INPUT
+    i_stIG : ST_VG; // Ion gauge protected by this interlock; owns rPRO_SP, the protection setpoint
+    i_stPG : ST_VG; // Process gauge whose pressure is guarded against the protection setpoint
+END_VAR
+VAR
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* The pressure condition extracted from FB_MKS909: the process gauge reading must be valid and
+at or below the ion gauge protection setpoint before the HV may be switched on. *)
+F_MKS909_ILK := i_stPG.xPRESS_OK AND (i_stPG.rPRESS <= i_stIG.rPRO_SP);]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

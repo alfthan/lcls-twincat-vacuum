@@ -4,10 +4,19 @@
     <Declaration><![CDATA[(* Standard MKS 909 hot cathode *)
 (* works for 972 and 925 *)
 
+(* Objectives: convert the MKS 9XX logarithmic pressure output and gate the ion gauge HV on an
+external interlock permit. The pressure protection condition is site specific, so it lives
+outside this block - in F_MKS909_ILK or caller supplied logic - and can be changed without
+touching the device block.
+Usage: fb_MKS909(PG := PG, i_xILKPermit := F_MKS909_ILK(i_stIG := fb_MKS909.IG, i_stPG := PG));
+History: 2026-11-30 - interlock externalized: added the i_xILKPermit input and moved the
+embedded PG.rPRESS / IG.rPRO_SP pressure condition into F_MKS909_ILK (audit finding #1497). *)
+
 FUNCTION_BLOCK FB_MKS909 EXTENDS FB_GaugeBase
 
 VAR_INPUT
-    PG	: ST_VG;
+    PG	: ST_VG; // Associated process gauge; only its vacuum setpoint is used here (AT_VAC evaluation)
+    i_xILKPermit	: BOOL; // External interlock permit, TRUE when the site interlock is satisfied (e.g. F_MKS909_ILK). FALSE keeps the HV off; no site interlock condition is embedded in this block
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := '
@@ -22,7 +31,6 @@ VAR
     rV : REAL;
     rMaxPressure	:	REAL := 5E-2; //Torr
     rMinPressure	:	REAL := 1E-10; //Torr
-    timer:TON;
     (*Default set point 50 mT*)
     rDefaultVAC_SP: REAL := 9E-3; // as per manual
     iTermBits: UINT := 30518 ; // The terminal's maximum value in bits default el3174 as per vacuum architecture
@@ -61,22 +69,23 @@ ELSE
 END_IF
 
 
-IF (PG.rPRESS <= IG.rPRO_SP)  AND (PG.xPRESS_OK) THEN
-         IG.q_xHV_DIS := IG.xHV_SW;
-         IG.xILKOk := TRUE;
-    ELSIF NOT IG.q_xHV_DIS AND timer.Q THEN
-        IF IG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) OR PG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) THEN
-        IG.q_xHV_DIS := FALSE;
-        IG.xHV_SW := FALSE;
-        END_IF
-    ELSE
-        IG.q_xHV_DIS := FALSE;
-        IG.xHV_SW := FALSE;
-        IG.xILKOk := FALSE;
-     END_IF
+(* External interlock permit *)
+(* The site specific interlock condition is evaluated outside this block (F_MKS909_ILK for the
+   pressure protection) and arrives on i_xILKPermit. This block only gates its own HV command
+   on that permit and never evaluates PG against the protection setpoint. *)
+IG.xILKOk := i_xILKPermit;
 
-
-timer(IN:= NOT IG.q_xHV_DIS, PT:= T#2s);
+IF IG.xILKOk THEN
+    (* Permit satisfied: the HV follows the EPICS switch (q_xHV_DIS is TRUE while the gauge HV
+       is enabled) *)
+    IG.q_xHV_DIS := IG.xHV_SW;
+ELSIF IG.q_xHV_DIS THEN
+    (* Permit lost while the HV was enabled: disable the HV and forget the switch request *)
+    IG.q_xHV_DIS := FALSE;
+    IG.xHV_SW := FALSE;
+END_IF
+(* Permit lost while the HV is already off: nothing to do, the switch request is kept so the
+   gauge restarts once the permit returns. *)
 
 (* Setpoint evaluation *)
 IG.xAT_VAC := IG.xPRESS_OK AND (IG.rPRESS < IG.rVAC_SP);
