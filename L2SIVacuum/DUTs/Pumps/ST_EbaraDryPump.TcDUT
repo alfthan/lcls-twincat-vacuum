@@ -3,12 +3,51 @@
   <DUT Name="ST_EbaraDryPump" Id="{55a0bc2c-4199-48dd-89d3-0255c23678ea}">
     <Declaration><![CDATA[TYPE ST_EbaraDryPump EXTENDS ST_RoughPump :
 STRUCT
-(* Extension of the rough pump archetype for ebara
+(* ST_EbaraDryPump - data of one EBARA EV-S dry pump (main pump plus booster).
+
+PURPOSE
+    Carries every command, setpoint and readback of one EBARA EV-S dry pump
+    pair in a single structure, so FB_EbaraDryPump owns one interface and a
+    caller sees one object per pump. The generic run/permit/state members are
+    inherited from the ST_RoughPump archetype; this extension adds the main and
+    booster start commands, the booster start condition with its pressure
+    setpoint and qualification timer, and the EBARA status/readback bits.
+
+USAGE
+    Declared as the VAR_OUTPUT stPump of FB_EbaraDryPump and refreshed by that
+    block every cycle. The caller drives pv_xRunSW (RUN_SW PV) to start the main
+    pump and reads eState / q_xRunDo from the base archetype; MPStart and
+    BPStart report what the block has commanded, and MPStatus, BPStatus,
+    WARN_DI, ALARM and REMOTE mirror the field contacts (the alarm and warning
+    contacts are normally closed and are inverted in FB_EbaraDryPump.ACT_IO).
+
+OBJECTIVES
+    - Give the device one interface struct, so FB_EbaraDryPump hides its I/O and
+      run logic and a caller wires only this structure plus the interlock
+      permit input.
+    - State the meaning and the engineering unit of every member, so a caller
+      cannot configure the booster interlock at the wrong pressure scale
+      (rBPIlkSP is in Torr, the unit ST_VG reports rPRESS in).
+    - Qualify the booster start with tonBP, so a momentary pressure dip cannot
+      start the booster.
+    - Keep the booster start condition (xBPIlk) separate from its setpoint, so
+      the condition can be read back and logged while the threshold stays one
+      tunable value.
+
 Applicable to:
 EV-S20
 EV-S50
 EV-S100
 EV-S200
+
+HISTORY
+    2018-10-12 / Maggie
+        Structure created with the first L2SI vacuum library release.
+    2026-11-30 / Scirix Agent
+        Documented every member with its meaning and units, and added this
+        header; rBPIlkSP is stated in Torr (the ST_VG.rPRESS unit) and tonBP as
+        a 5 s qualification time. Comment only, no behaviour change (audit
+        finding #1458, convention conv_321640e095c0).
 *)
 
 //Controls
@@ -27,9 +66,9 @@ q_xMPStart	:	BOOL; //Main Pump start
     '}
 q_xBPStart	:	BOOL; // Booster Pump start (this can be started by the pump automatically)
 
-xBPIlk	:	BOOL;	//Booster pump interlock
-rBPIlkSP	:	REAL := 30; //Booster pump pressure setpoint
-tonBP	:	TON := (PT:=T#5S); //Timer for pressure and valve stability
+xBPIlk	:	BOOL;	//Booster pump start condition, TRUE = start the booster: system valve(s) open (i_xVlvOpn) AND main pump at speed AND booster gauge pressure below rBPIlkSP AND i_stBPGauge.xPRESS_OK. Drives tonBP in FB_EbaraDryPump.
+rBPIlkSP	:	REAL := 30; //Booster pump interlock pressure setpoint [Torr]. FB_EbaraDryPump starts the booster only while the booster gauge pressure i_stBPGauge.rPRESS, reported by ST_VG in Torr (EGU "TORR"), is below this value. Default 30 Torr is the "30T" of the FB_EbaraDryPump header; the full span is the ST_VG range 0..1000 Torr. No pytmc pragma, so it is set in code, not from EPICS.
+tonBP	:	TON := (PT:=T#5S); //Booster start qualification timer; PT is a TIME [default T#5S = 5 s]. FB_EbaraDryPump drives IN := xBPIlk and commands q_xBPStart only after the start condition has been TRUE continuously for PT, so a pressure blip does not start the booster.
 
 
 //Readbacks
