@@ -93,6 +93,11 @@ STRUCT
     '}
     i_rPowerMon : REAL;
 
+(* Interlock and process inputs supplied through the VAR_IN_OUT interface struct *)
+    xExtIlkOK : BOOL := TRUE; //External interlock permit, set to TRUE when no interlock is required
+    i_stGauge : ST_VG; //Pirani backing gauge used by the backing pressure interlock
+    rMaxBackingPressure : REAL; //Upper clamp for rBackingPressureSP, in Torr
+
 END_STRUCT
 END_TYPE
 ]]></Declaration>

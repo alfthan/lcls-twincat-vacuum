@@ -2,17 +2,20 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_KashiyamaPump_G" Id="{0b0502f2-0c6b-40fa-943b-64b4a6556c70}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Kashiyama pump. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+in the event of errors/ warnings. Provides interlocking interface.
+
+Usage: the caller declares one ST_KashiyamaDryPump instance and passes it to
+iq_stPump; the block owns the run, reset and low speed logic and maps it onto the
+hardware terminals, which stay internal.
+
+History:
+2026-11-30 - interface moved from a VAR_OUTPUT struct to one VAR_IN_OUT interface
+             struct so caller and block share a single instance.
+*)
 FUNCTION_BLOCK FB_KashiyamaPump_G
 VAR_IN_OUT
-
-END_VAR
-VAR_INPUT
-
-END_VAR
-VAR_OUTPUT
     {attribute 'pytmc' := 'pv:'}
-    q_stPump : ST_KashiyamaDryPump;
+    iq_stPump : ST_KashiyamaDryPump; //Complete command and status interface of the pump
 END_VAR
 VAR
     TONtmr : TON;
@@ -30,25 +33,25 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[q_stPump.q_xRemoteDo := q_stPump.xRemoteSW;
+      <ST><![CDATA[iq_stPump.q_xRemoteDo := iq_stPump.xRemoteSW;
 
 //Only run when commanded to be in remote
-q_stPump.xIlkOK := q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK;
+iq_stPump.xIlkOK := iq_stPump.q_xRemoteDO AND iq_stPump.i_xAlarmOK;
 
-IF q_stPump.xIlkOK THEN
-    q_stPump.q_xRunDO := q_stPump.pv_xRunSW;
+IF iq_stPump.xIlkOK THEN
+    iq_stPump.q_xRunDO := iq_stPump.pv_xRunSW;
     ELSE
-        q_stPump.PV_xRunSW := FALSE;
-        q_stPump.q_xRunDO := FALSE;
+        iq_stPump.PV_xRunSW := FALSE;
+        iq_stPump.q_xRunDO := FALSE;
 END_IF
 
-q_stPump.xLspd_IlkENA := q_stPump.xIlkOK;
+iq_stPump.xLspd_IlkENA := iq_stPump.xIlkOK;
 
-IF q_stPump.xLspd_IlkENA THEN
-    q_stPump.q_xLspdDo := q_stPump.xLspdSW;
+IF iq_stPump.xLspd_IlkENA THEN
+    iq_stPump.q_xLspdDo := iq_stPump.xLspdSW;
     ELSE
-        q_stPump.xLspdSW := FALSE;
-        q_stPump.q_xLspdDo := FALSE;
+        iq_stPump.xLspdSW := FALSE;
+        iq_stPump.q_xLspdDo := FALSE;
 END_IF
 
 //resetTmr (In := iq_stPump.xResetSW, PT := T#2S);
@@ -56,23 +59,23 @@ END_IF
 //	iq_stPump.xResetSW := FALSE;
 //END_IF
 
-q_stPump.q_xResetDo := NOT q_stPump.i_xIsRun AND q_stPump.xResetSW;
+iq_stPump.q_xResetDo := NOT iq_stPump.i_xIsRun AND iq_stPump.xResetSW;
 
 //countdown Timer
-TONtmr (IN := q_stPump.i_xIsRun, PT := T#20S);
-q_stPump.RdyTmr := TO_REAL(TONtmr.PT) - TO_REAL(TONtmr.ET);
+TONtmr (IN := iq_stPump.i_xIsRun, PT := T#20S);
+iq_stPump.RdyTmr := TO_REAL(TONtmr.PT) - TO_REAL(TONtmr.ET);
 
 (*State evaluation*)
-IF NOT q_stPump.i_xAlarmOK THEN
-    q_stPump.eState := pumpFAULT;
-ELSIF NOT q_stPump.q_xRunDo AND q_stPump.i_xAlarmOK THEN
-        q_stPump.eState := pumpSTOPPED;
-ELSIF q_stPump.q_xRunDo AND NOT q_stPump.i_xIsRun THEN
-        q_stPump.eState := pumpSTARTING;
-ELSIF q_stPump.i_xIsRun THEN
-        q_stPump.eState := pumpRUNNING;
+IF NOT iq_stPump.i_xAlarmOK THEN
+    iq_stPump.eState := pumpFAULT;
+ELSIF NOT iq_stPump.q_xRunDo AND iq_stPump.i_xAlarmOK THEN
+        iq_stPump.eState := pumpSTOPPED;
+ELSIF iq_stPump.q_xRunDo AND NOT iq_stPump.i_xIsRun THEN
+        iq_stPump.eState := pumpSTARTING;
+ELSIF iq_stPump.i_xIsRun THEN
+        iq_stPump.eState := pumpRUNNING;
 ELSE
-    q_stPump.eState := pumpFAULT;
+    iq_stPump.eState := pumpFAULT;
 END_IF
 
 //Mapping
@@ -84,7 +87,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[M_alarm := THIS^.q_stPump.i_xAlarmOK;   // 0 = no alarm | 1 = alarm ]]></ST>
+        <ST><![CDATA[M_alarm := THIS^.iq_stPump.i_xAlarmOK;   // 0 = no alarm | 1 = alarm ]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_AlarmOK" Id="{75954e5e-5181-49f6-89ef-e9f50c9ed770}">
@@ -93,7 +96,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[M_AlarmOK := THIS^.q_stPump.i_xAlarmOK;]]></ST>
+        <ST><![CDATA[M_AlarmOK := THIS^.iq_stPump.i_xAlarmOK;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_IO" Id="{cc5a91ec-d268-412f-a580-fe0b22b2f643}">
@@ -103,13 +106,13 @@ END_VAR
 ]]></Declaration>
       <Implementation>
         <ST><![CDATA[(* Output *)
-    q_xRunDO 	:= THIS^.q_stPump.q_xRunDO;
-    q_xResetDo := THIS^.q_stPump.q_xResetDo;
-    q_xLspdDo := THIS^.q_stPump.q_xLspdDo;
-    q_xRemote := THIS^.q_stPump.q_xRemoteDo;
+    q_xRunDO 	:= THIS^.iq_stPump.q_xRunDO;
+    q_xResetDo := THIS^.iq_stPump.q_xResetDo;
+    q_xLspdDo := THIS^.iq_stPump.q_xLspdDo;
+    q_xRemote := THIS^.iq_stPump.q_xRemoteDo;
 (* Input *)
-    THIS^.q_stPump.i_xAlarmOK :=	THIS^.i_xAlarm;
-    THIS^.q_stPump.i_xIsRun :=	THIS^.i_xIsRun;]]></ST>
+    THIS^.iq_stPump.i_xAlarmOK :=	THIS^.i_xAlarm;
+    THIS^.iq_stPump.i_xIsRun :=	THIS^.i_xIsRun;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_IsRun" Id="{1961f1b5-d27b-43e9-88c2-bcaabedd5a6a}">
@@ -118,7 +121,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[M_IsRun := THIS^.q_stPump.i_xIsRun;]]></ST>
+        <ST><![CDATA[M_IsRun := THIS^.iq_stPump.i_xIsRun;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Lspd" Id="{dbd5297e-2d54-4e99-84aa-49271fd6d365}">
@@ -128,7 +131,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[THIS^.q_stPump.xLspdSW := lowspeed;]]></ST>
+        <ST><![CDATA[THIS^.iq_stPump.xLspdSW := lowspeed;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Remote" Id="{00e5798c-bdcc-4e95-88b6-b2d65e45e2c9}">
@@ -138,7 +141,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[this^.q_stPump.xRemoteSW := remote;]]></ST>
+        <ST><![CDATA[this^.iq_stPump.xRemoteSW := remote;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Reset" Id="{67101dd4-d330-4e76-8840-ca74fe68dd48}">
@@ -148,7 +151,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[this^.q_stPump.xResetSW := reset;]]></ST>
+        <ST><![CDATA[this^.iq_stPump.xResetSW := reset;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Run" Id="{07262c3a-7667-4780-bcae-a56652bc1657}">
@@ -159,7 +162,7 @@ END_VAR
 ]]></Declaration>
       <Implementation>
         <ST><![CDATA[
-this^.q_stPump.pv_xRunSW := run;]]></ST>
+this^.iq_stPump.pv_xRunSW := run;]]></ST>
       </Implementation>
     </Method>
   </POU>

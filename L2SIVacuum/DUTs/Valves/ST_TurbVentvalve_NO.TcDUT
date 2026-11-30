@@ -1,0 +1,20 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_TurbVentvalve_NO" Id="{a7f3c1e2-5b64-4c8d-9e21-3f0b6d4a1c55}">
+    <Declaration><![CDATA[TYPE ST_TurbVentvalve_NO :
+STRUCT
+
+(* Complete command and status interface of FB_TurbVentvalve_NO.
+   The owning function block and its caller share this one structure by reference,
+   so a single instance carries every command and status datum of the device. *)
+
+    /// Normally open turbo vent valve data, state and close command
+    stValve : ST_VCC_NO;
+    /// Agilent turbo pump data the vent valve interlocks against (R1 and START readbacks)
+    stPTM : ST_AgilentPTM;
+
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

@@ -2,22 +2,22 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_EbaraDryPump" Id="{fa5a85fd-eab5-4a2b-a440-c1a901955592}" SpecialFunc="None">
     <Declaration><![CDATA[(*This function block does basic controls for the Ebara EV-S Dry pump. Starts booster pump when appropriate. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
-FUNCTION_BLOCK FB_EbaraDryPump EXTENDS FB_Pump
-VAR_INPUT
-    i_stBPGauge	:	ST_VG; //booster pump interlock gauge
-    i_xVlvOpn	:	BOOL; //valve(s) to main system load are open
-    i_xExtIlkOK	:	BOOL;
+in the event of errors/ warnings. Provides interlocking interface.
 
-END_VAR
-VAR_OUTPUT
+Usage: the caller declares one ST_EbaraDryPump instance and passes it to iq_stPump.
+The run request, the interlock permit, the booster gauge and the main-load valve
+status all live in that one interface struct; the hardware terminals stay internal.
+
+History:
+2026-11-30 - interface moved from a VAR_OUTPUT struct plus loose VAR_INPUT terminals
+             (i_stBPGauge, i_xVlvOpn, i_xExtIlkOK) to one VAR_IN_OUT interface struct.
+*)
+FUNCTION_BLOCK FB_EbaraDryPump EXTENDS FB_Pump
+VAR_IN_OUT
     {attribute 'pytmc' := '
     pv:
     '}
-    stPump	:	ST_EbaraDryPump; //Ebara dry pump structure
-END_VAR
-VAR_IN_OUT
-
+    iq_stPump	:	ST_EbaraDryPump; //Complete command and status interface of the pump
 END_VAR
 VAR
     (*IO*)
@@ -56,36 +56,36 @@ sure the pump was exposed to the full system load before starting the booster.
 
 //Mapping
 ACT_IO();
-stPump.xExtIlk := NOT i_xExtIlkOK;
+iq_stPump.xExtIlk := NOT iq_stPump.xExtIlkOK;
 
 //Interlock and error/warning
-stPump.xIlkOK :=  NOT stPump.xExtIlk AND NOT (stpump.xErr);// OR stpump.xWrn);
+iq_stPump.xIlkOK :=  NOT iq_stPump.xExtIlk AND NOT (iq_stPump.xErr);// OR iq_stPump.xWrn);
 
 //Start/ Stop the pump
-IF stpump.xIlkOK THEN
-    stpump.q_xMPStart := stpump.pv_xRunSW;
+IF iq_stPump.xIlkOK THEN
+    iq_stPump.q_xMPStart := iq_stPump.pv_xRunSW;
 ELSE
-    stpump.q_xMPStart := stpump.pv_xRunSW := FALSE;
+    iq_stPump.q_xMPStart := iq_stPump.pv_xRunSW := FALSE;
 END_IF
 
 //Booster pump
-stpump.xBPIlk := i_xVlvOpn AND stpump.i_xMPStatus AND (i_stBPGauge.rPRESS < stpump.rBPIlkSP) AND i_stbpgauge.xPRESS_OK;
-stpump.tonBP(IN:=stpump.xBPIlk);
-stpump.q_xBPStart := stpump.tonBP.Q;
+iq_stPump.xBPIlk := iq_stPump.xVlvOpn AND iq_stPump.i_xMPStatus AND (iq_stPump.i_stBPGauge.rPRESS < iq_stPump.rBPIlkSP) AND iq_stPump.i_stBPGauge.xPRESS_OK;
+iq_stPump.tonBP(IN:=iq_stPump.xBPIlk);
+iq_stPump.q_xBPStart := iq_stPump.tonBP.Q;
 
 (*State evaluation*)
-IF stPump.i_xAlarm THEN
-    stpump.eState := pumpFAULT;
-ELSIF NOT stpump.q_xMPStart AND stPump.i_xAlarm THEN
-        stpump.eState := pumpSTOPPED;
-ELSIF stpump.q_xMPStart AND NOT stPump.i_xMPStatus THEN
-        stpump.eState := pumpSTARTING;
-ELSIF stPump.i_xMPStatus OR stPump.i_xBPStatus THEN
-        stpump.eState := pumpRUNNING;
-ELSIF NOT stPump.i_xMPStatus AND NOT stPump.i_xBPStatus THEN
-        stpump.eState := pumpSTOPPED;
+IF iq_stPump.i_xAlarm THEN
+    iq_stPump.eState := pumpFAULT;
+ELSIF NOT iq_stPump.q_xMPStart AND iq_stPump.i_xAlarm THEN
+        iq_stPump.eState := pumpSTOPPED;
+ELSIF iq_stPump.q_xMPStart AND NOT iq_stPump.i_xMPStatus THEN
+        iq_stPump.eState := pumpSTARTING;
+ELSIF iq_stPump.i_xMPStatus OR iq_stPump.i_xBPStatus THEN
+        iq_stPump.eState := pumpRUNNING;
+ELSIF NOT iq_stPump.i_xMPStatus AND NOT iq_stPump.i_xBPStatus THEN
+        iq_stPump.eState := pumpSTOPPED;
 ELSE
-    stpump.eState := pumpFAULT;
+    iq_stPump.eState := pumpFAULT;
 END_IF
 
 
@@ -97,30 +97,30 @@ ACT_Logger();]]></ST>
     <Action Name="ACT_IO" Id="{98533322-3808-41fc-88a0-2acd4df6d1ea}">
       <Implementation>
         <ST><![CDATA[(*Outputs*)
-q_xMPStart	:= stPump.q_xMPStart;
-q_xBPStart	:= stPump.q_xBPStart;
-stPump.q_xRunDo := stPump.q_xMPStart;
+q_xMPStart	:= iq_stPump.q_xMPStart;
+q_xBPStart	:= iq_stPump.q_xBPStart;
+iq_stPump.q_xRunDo := iq_stPump.q_xMPStart;
 (*Inputs*)
-stPump.i_xMPStatus:=	i_xMPStatus;
-stPump.i_xBPStatus:=	i_xBPStatus;
-stPump.i_xWarning:= NOT i_xWarning;
+iq_stPump.i_xMPStatus:=	i_xMPStatus;
+iq_stPump.i_xBPStatus:=	i_xBPStatus;
+iq_stPump.i_xWarning:= NOT i_xWarning;
 // These are normally closed inputs
-stPump.xWrn := NOT i_xWarning;
-stPump.i_xAlarm:=	NOT(i_xAlarmOK);
-StPump.xErr := NOT(i_xAlarmOK);
-stPump.i_xRemote:= i_xRemote;]]></ST>
+iq_stPump.xWrn := NOT i_xWarning;
+iq_stPump.i_xAlarm:=	NOT(i_xAlarmOK);
+iq_stPump.xErr := NOT(i_xAlarmOK);
+iq_stPump.i_xRemote:= i_xRemote;]]></ST>
       </Implementation>
     </Action>
     <Action Name="ACT_Logger" Id="{3a00bf60-1d67-4437-aa8f-3c002baf8068}">
       <Implementation>
         <ST><![CDATA[// ILK logger
-IF NOT i_xExtIlkOK AND ePrevState = pumpRUNNING THEN
+IF NOT iq_stPump.xExtIlkOK AND ePrevState = pumpRUNNING THEN
          fbLogger(sMsg:='Lost external interlock while pump was running.', eSevr:=TcEventSeverity.Critical);
 END_IF
 //STATE Logger
 
-IF ePrevState <> stpump.eState THEN
-      CASE stpump.eState OF
+IF ePrevState <> iq_stPump.eState THEN
+      CASE iq_stPump.eState OF
         pumpFAULT:
             fbLogger(sMsg:='Pump Fault.', eSevr:=TcEventSeverity.Critical);
           pumpSTOPPED:
@@ -130,17 +130,17 @@ IF ePrevState <> stpump.eState THEN
         pumpRUNNING:
             fbLogger(sMsg:='Pump running.', eSevr:=TcEventSeverity.Info);
       END_CASE
-      ePrevState := stpump.eState;
+      ePrevState := iq_stPump.eState;
   END_IF
 
 
 // Log Action
-tAction(CLK:=  stPump.q_xRunDo);
+tAction(CLK:=  iq_stPump.q_xRunDo);
 IF tAction.Q THEN fbLogger(sMsg:='Pump commanded to start', eSevr:=TcEventSeverity.Info); END_IF
 
 
 // Log FAULT
-tFault(CLK:= NOT stPump.i_xAlarm);
+tFault(CLK:= NOT iq_stPump.i_xAlarm);
 IF tFault.Q THEN fbLogger(sMsg:='Pump Lost Alarm OK bit', eSevr:=TcEventSeverity.Critical); END_IF
 
 ]]></ST>

@@ -69,6 +69,11 @@ i_xAlarm	:	BOOL; //Alarm, maps to error
     '}
 i_xRemote	:	BOOL; //Remote control status
 
+(* Interlock and process inputs supplied through the VAR_IN_OUT interface struct *)
+xExtIlkOK	:	BOOL := TRUE; //External interlock permit, set to TRUE when no interlock is required
+xVlvOpn	:	BOOL; //Valve(s) to the main system load are open
+i_stBPGauge	:	ST_VG; //Booster pump interlock backing gauge
+
 
 END_STRUCT
 END_TYPE

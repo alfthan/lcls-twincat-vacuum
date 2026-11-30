@@ -127,6 +127,9 @@
     <Compile Include="DUTs\Valves\ST_VCC_NO.TcDUT">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="DUTs\Valves\ST_TurbVentvalve_NO.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="DUTs\Valves\ST_VCN.TcDUT">
       <SubType>Code</SubType>
     </Compile>

@@ -5,37 +5,34 @@
 (* Turn on scroll pump if the Turbo Vent Valve is closed. *)
 (* Cannot turn off scroll pump if turb is running. delay scroll off 150s.*)
 
+(* Usage: the caller declares one ST_RoughPump instance and passes it to iq_stPFO.
+   The run request, the turbo-running input and the external interlock all live in
+   that one interface struct.
+   History: 2026-11-30 - VAR_OUTPUT struct plus loose TurboIsON/xExtIlk inputs
+            replaced by a single VAR_IN_OUT interface struct. *)
+
 FUNCTION_BLOCK FB_ScrollPump
 VAR_IN_OUT
-
-END_VAR
-VAR_OUTPUT
     {attribute 'pytmc' := '
     pv:
     '}
-    iq_stPFO	:	ST_RoughPump;
-END_VAR
-VAR_INPUT
-    TurboIsON : BOOL;
-    xExtIlk : BOOL;
+    iq_stPFO	:	ST_RoughPump; //Complete command and status interface of the pump
 END_VAR
 VAR
     Tmr_TOF : TOF;
     tTimerDuration : Time:= T#150S;
-    //Previous_RunSW : BOOL;
     // Digital Output to be linked
     q_xRunDo AT%Q*	:   BOOL;
 END_VAR
-
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[//Turn on scroll pump if the Turbo Vent Valve is closed. So you are not just
 // pumping air and accomplishing nothing
 
 // cannot turn off scroll pump if turb is running. delay scroll off 150s.
-iq_stPFO.xIlkOK := xExtIlk;// and NOT Tmr_TOF.Q;
+iq_stPFO.xIlkOK := iq_stPFO.xExtIlk;// and NOT Tmr_TOF.Q;
 
-Tmr_TOF(IN:=TurboIsON, PT := tTimerDuration);
+Tmr_TOF(IN := iq_stPFO.xTurboIsOn, PT := tTimerDuration);
 
 IF iq_stPFO.xIlkOK THEN
     iq_stPFO.q_xRunDo := (Tmr_TOF.Q OR iq_stPFO.pv_xRunSW);

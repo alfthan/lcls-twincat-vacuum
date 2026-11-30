@@ -35,6 +35,8 @@ q_xRunDo 	:   BOOL;
     '}
 xIlkOK	:	BOOL; //Interlock bit, true means OK to run
 xExtIlk	:	BOOL; //External interlock, this is where the logic goes
+//Process input supplied through the interface struct
+xTurboIsOn	:	BOOL; //Turbo pump running; the roughing pump must keep running while TRUE
 {attribute 'pytmc' := '
     pv: AT_SPD;
     field: ZNAM FALSE;

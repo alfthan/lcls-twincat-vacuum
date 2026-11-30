@@ -2,20 +2,22 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PTM_Agilent" Id="{30958a8b-73eb-4ef7-96d3-72fcd80f684d}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Agilent TV Turbo pump. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+in the event of errors/ warnings. Provides interlocking interface.
+
+Usage: the caller declares one ST_AgilentPTM instance and passes it to iq_stPtm.
+Command, status, the external interlock permit, the backing gauge and the backing
+pressure limit all live in that one interface struct; the hardware terminals stay
+internal to the block.
+
+History:
+2026-11-30 - interface moved from a VAR_OUTPUT struct plus loose VAR_INPUT terminals
+             (i_xExtILKOk, i_stGauge, i_rMaxBackingPressure) to one VAR_IN_OUT
+             interface struct.
+*)
 FUNCTION_BLOCK FB_PTM_Agilent EXTENDS FB_Pump
 VAR_IN_OUT
-
-END_VAR
-VAR_INPUT
-    i_xExtILKOk : BOOL; // Connect to external interlock logic(e.g TURBO_ILK Function), TRUE if not used.
-    i_stGauge	:	ST_VG; //Pirani backing gauge for pump interlock
-    i_rMaxBackingPressure : REAL;
-END_VAR
-VAR_OUTPUT
     {attribute 'pytmc' :=' pv:'}
-    iq_stPtm	:	ST_AgilentPTM;
-
+    iq_stPtm	:	ST_AgilentPTM; //Complete command and status interface of the turbo pump
 END_VAR
 VAR
     {attribute 'instance-path'}
@@ -66,7 +68,7 @@ END_VAR
 (* M. Ghaly, 2018-9-26 *)
 
 (*connect External interlock to structure variable*)
-//iq_stPtm.xExtRunOk := i_xExtILKOk;
+//iq_stPtm.xExtRunOk := iq_stPtm.xExtIlkOK;
 
 (* state machine *)
 CASE (step) OF
@@ -181,10 +183,10 @@ IF (iq_stPtm.xResetSW ) THEN
 END_IF
 
 (*Check backing gauge pressure*)
-//xBackingPressureOK := i_stGauge.xPRESS_OK AND ( i_stGauge.rPRESS < iq_stPtm.rBackingPressureSP);
+//xBackingPressureOK := iq_stPtm.i_stGauge.xPRESS_OK AND ( iq_stPtm.i_stGauge.rPRESS < iq_stPtm.rBackingPressureSP);
 
 (* Interlock Sum *)
-iq_stPtm.xExtRunOk := i_xExtILKOk AND NOT iq_stPtm.i_xFault AND NOT iq_stPtm.xPumpFaultLock AND NOT(tILK.Q);
+iq_stPtm.xExtRunOk := iq_stPtm.xExtIlkOK AND NOT iq_stPtm.i_xFault AND NOT iq_stPtm.xPumpFaultLock AND NOT(tILK.Q);
 
 IF NOT iq_stPtm.xExtRunOk AND (NOT (step >= 90)) THEN
     step:=0;
@@ -220,7 +222,7 @@ iq_stPtm.sError := ErrorMessage(nErrorCode, iq_stPtm.eState);
 // Log States and triggers
 ACT_Logger();
 (*Validate Backing Pressure set point doesn't exceed the Maximum backingPressure*)
-iq_stPtm.rBackingPressureSP := BackingPressureSetPoint(iq_stPtm.rBackingPressureSP,i_rMaxBackingPressure);
+iq_stPtm.rBackingPressureSP := BackingPressureSetPoint(iq_stPtm.rBackingPressureSP,iq_stPtm.rMaxBackingPressure);
 ACT_Interlock();
 (*Load or save the persistent variables*)
 ACT_Persistent();
@@ -228,7 +230,7 @@ ACT_Persistent();
     </Implementation>
     <Action Name="ACT_Interlock" Id="{0061bc54-6d3d-42f4-b4c3-04fe9be5aabf}">
       <Implementation>
-        <ST><![CDATA[This^.tILK(IN:= (i_stGauge.rPRESS>=iq_stPtm.rBackingPressureSP), PT:=T#5S, Q=> );
+        <ST><![CDATA[This^.tILK(IN:= (iq_stPtm.i_stGauge.rPRESS>=iq_stPtm.rBackingPressureSP), PT:=T#5S, Q=> );
 ]]></ST>
       </Implementation>
     </Action>
@@ -236,7 +238,7 @@ ACT_Persistent();
       <Implementation>
         <ST><![CDATA[//STATE Logger
 // ILK logger
-IF NOT i_xExtIlkOK AND ePrevState = pumpRUNNING THEN
+IF NOT iq_stPtm.xExtIlkOK AND ePrevState = pumpRUNNING THEN
          fbLogger(sMsg:='Lost external interlock while pump was running.', eSevr:=TcEventSeverity.Critical);
 END_IF
 

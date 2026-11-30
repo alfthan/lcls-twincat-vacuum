@@ -65,6 +65,26 @@ STRUCT
     io: i;
     '}
     wErrorCode_P171: WORD;
+
+    /// Command and status interface of the TD20 serial driver
+    /// Rising edge starts one read transaction
+    xExecute: BOOL;
+    /// Maximum wait time for a reply, expiry raises xTimeout
+    tTimeOut: TIME := TIME#1s0ms;
+    /// Control word written with every transaction
+    wControlWord: WORD;
+    /// Transaction finished successfully
+    xDone: BOOL;
+    /// Transaction failed
+    xError: BOOL;
+    /// Reply did not arrive within tTimeOut
+    xTimeout: BOOL;
+    /// Human readable result of the last transaction
+    sResult: STRING(255);
+    /// Last byte sequence sent to the serial device - for debugging
+    abLastSentArray: ARRAY[0..23] OF BYTE;
+    /// Last byte sequence received from the serial device - for debugging
+    abLastReceivedArray: ARRAY[0..23] OF BYTE;
 END_STRUCT
 END_TYPE
 ]]></Declaration>
