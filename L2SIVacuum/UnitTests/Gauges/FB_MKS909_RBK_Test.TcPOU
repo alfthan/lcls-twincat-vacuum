@@ -1,0 +1,129 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_MKS909_RBK_Test" Id="{b6e08d19-4a52-4c7f-9e31-0f8d5c2a67b4}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    Purpose : Unit test for the setpoint validation of FB_MKS909_RBK and its twin
+              FB_MKS909. Exercises the clamp that runs before the at-vacuum comparison, the
+              ion gauge HV permit and the HV release threshold, and the terminal full-scale
+              check in M_SetBits().
+    Usage   : instantiate in PRG_Test; the suite runs on the first PLC cycle and asserts
+              against the blocks' own methods, so no terminal I/O is needed.
+    Objectives:
+              - an in-span setpoint is passed through unchanged
+              - setpoints below rMinPressure, above rMaxPressure and negative requests are
+                clamped to the matching span limit
+              - a cyclic call clamps the stored setpoints before they reach the permit logic
+              - M_SetBits() rejects a bit count outside the analog terminal's span and keeps
+                the last valid count
+    History : 2026-11-30 created with the setpoint clamp fix (task #577)
+*)
+FUNCTION_BLOCK FB_MKS909_RBK_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    stPG : ST_VG; // pirani gauge input handed to the blocks under test
+    fb_MKS909 : FB_MKS909; // twin block, same setpoint handling
+    fb_MKS909_RBK : FB_MKS909_RBK; // block under test
+    iCycle : INT := 0; // test cycle counter, the assertions run on the first cycle only
+    rActual : REAL; // value returned by the block under test
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_SetpointClamp();
+M_SetpointWriteBack();
+M_TerminalBits();
+iCycle := iCycle + 1;]]></ST>
+    </Implementation>
+    <Method Name="M_SetpointClamp" Id="{9a1d3f52-6c84-4b0e-8f27-5d3e7b91c4a6}">
+      <Declaration><![CDATA[(* Clamp behaviour of the setpoint entry point *)
+METHOD M_SetpointClamp
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF iCycle <> 0 THEN
+    RETURN;
+END_IF
+
+(* An in-span request must be passed through unchanged *)
+TEST('MKS909_RBK_Setpoint_Inside_Span');
+rActual := THIS^.fb_MKS909_RBK.M_ClampSetpoint(rRequest := 1.0E-3, sName := 'VAC_SP');
+AssertEquals_REAL(1.0E-3, rActual, 1.0E-9, 'MKS909_RBK changed an in-span setpoint');
+TEST_FINISHED_NAMED('MKS909_RBK_Setpoint_Inside_Span');
+
+(* A request below the gauge span, including the 0 that means 'not configured', is clamped up
+   to rMinPressure *)
+TEST('MKS909_RBK_Setpoint_Below_Span');
+rActual := THIS^.fb_MKS909_RBK.M_ClampSetpoint(rRequest := 0.0, sName := 'PRO_SP');
+AssertEquals_REAL(1.0E-10, rActual, 1.0E-12, 'MKS909_RBK did not clamp a zero setpoint up to rMinPressure');
+rActual := THIS^.fb_MKS909_RBK.M_ClampSetpoint(rRequest := -1.0, sName := 'SP_HYS');
+AssertEquals_REAL(1.0E-10, rActual, 1.0E-12, 'MKS909_RBK did not clamp a negative setpoint up to rMinPressure');
+TEST_FINISHED_NAMED('MKS909_RBK_Setpoint_Below_Span');
+
+(* A request above the gauge span is clamped down to rMaxPressure *)
+TEST('MKS909_RBK_Setpoint_Above_Span');
+rActual := THIS^.fb_MKS909_RBK.M_ClampSetpoint(rRequest := 1.0, sName := 'VAC_SP');
+AssertEquals_REAL(5.0E-2, rActual, 1.0E-6, 'MKS909_RBK did not clamp a setpoint down to rMaxPressure');
+rActual := THIS^.fb_MKS909.M_ClampSetpoint(rRequest := 760.0, sName := 'PRO_SP');
+AssertEquals_REAL(5.0E-2, rActual, 1.0E-6, 'MKS909 did not clamp a setpoint down to rMaxPressure');
+TEST_FINISHED_NAMED('MKS909_RBK_Setpoint_Above_Span');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_SetpointWriteBack" Id="{3f7c18d4-0a95-4e62-b1d8-6c945af7023e}">
+      <Declaration><![CDATA[(* The stored setpoints are clamped before the permit logic reads them *)
+METHOD M_SetpointWriteBack
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF iCycle <> 0 THEN
+    RETURN;
+END_IF
+
+(* Out-of-span requests written through EPICS *)
+THIS^.fb_MKS909_RBK.IG.rVAC_SP := 1.0;
+THIS^.fb_MKS909_RBK.IG.rPRO_SP := 1.0;
+THIS^.fb_MKS909_RBK.IG.rHYS_PR := -1.0;
+
+(* One cyclic call: the setpoints must be clamped before the HV permit and the at-vacuum
+   comparison use them *)
+THIS^.fb_MKS909_RBK(PG := THIS^.stPG);
+
+TEST('MKS909_RBK_Setpoint_WriteBack');
+AssertEquals_REAL(5.0E-2, THIS^.fb_MKS909_RBK.IG.rVAC_SP, 1.0E-6, 'MKS909_RBK used an unchecked VAC_SP');
+AssertEquals_REAL(5.0E-2, THIS^.fb_MKS909_RBK.IG.rPRO_SP, 1.0E-6, 'MKS909_RBK used an unchecked PRO_SP');
+AssertEquals_REAL(1.0E-10, THIS^.fb_MKS909_RBK.IG.rHYS_PR, 1.0E-12, 'MKS909_RBK used an unchecked SP_HYS');
+TEST_FINISHED_NAMED('MKS909_RBK_Setpoint_WriteBack');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_TerminalBits" Id="{5d0b7a91-2c43-4f8e-a6b5-8e17d4c39f20}">
+      <Declaration><![CDATA[(* Terminal full-scale check of M_SetBits() *)
+METHOD M_TerminalBits
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF iCycle <> 0 THEN
+    RETURN;
+END_IF
+
+TEST('MKS909_RBK_TermBits_Rejected');
+AssertFalse(THIS^.fb_MKS909_RBK.M_SetBits(TermBits := 0), 'MKS909_RBK accepted a zero terminal bit count');
+AssertEquals(30518, UINT_TO_INT(THIS^.fb_MKS909_RBK.iTermBits), 'MKS909_RBK lost the valid terminal bit count');
+AssertFalse(THIS^.fb_MKS909_RBK.M_SetBits(TermBits := 40000), 'MKS909_RBK accepted a count above the terminal full scale');
+AssertEquals(30518, UINT_TO_INT(THIS^.fb_MKS909_RBK.iTermBits), 'MKS909_RBK lost the valid terminal bit count');
+TEST_FINISHED_NAMED('MKS909_RBK_TermBits_Rejected');
+
+(* Both ends of the terminal span are accepted and stored *)
+TEST('MKS909_RBK_TermBits_Accepted');
+AssertTrue(THIS^.fb_MKS909_RBK.M_SetBits(TermBits := 1), 'MKS909_RBK rejected the lowest valid bit count');
+AssertEquals(1, UINT_TO_INT(THIS^.fb_MKS909_RBK.iTermBits), 'MKS909_RBK did not store the lowest valid bit count');
+AssertTrue(THIS^.fb_MKS909_RBK.M_SetBits(TermBits := 32767), 'MKS909_RBK rejected the terminal full scale');
+AssertEquals(32767, UINT_TO_INT(THIS^.fb_MKS909_RBK.iTermBits), 'MKS909_RBK did not store the terminal full scale');
+TEST_FINISHED_NAMED('MKS909_RBK_TermBits_Accepted');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

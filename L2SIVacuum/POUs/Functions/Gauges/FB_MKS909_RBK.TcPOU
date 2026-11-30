@@ -1,8 +1,29 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_MKS909_RBK" Id="{e4d3e807-daeb-4a47-bccf-64bd129edfcd}" SpecialFunc="None">
-    <Declaration><![CDATA[(* Standard MKS 909 hot cathode with gauge on reedback*)
-(* works for 972 and 925 *)
+    <Declaration><![CDATA[(*
+    Purpose : MKS 909 hot cathode ion gauge with the gauge-on readback (works for the 972
+              and 925 controllers). Converts the analog pressure input to Torr, derives the
+              gauge state, compares it with the at-vacuum setpoint and gates the ion gauge
+              high voltage on the pirani pressure while the gauge reports power.
+    Usage   : call once per PLC cycle with PG wired to the associated pirani gauge and IG
+              wired to the ion gauge EPICS/IO interface. i_iPRESS_R and q_xHV_DIS are
+              linked to the analog input terminal and to the HV control output in the
+              project.
+    Objectives:
+              - pressure conversion and gauge state as per the MKS manual
+              - every externally supplied setpoint (VAC_SP, PRO_SP, SP_HYS) is clamped
+                into the vendor span [rMinPressure, rMaxPressure] at the point of entry,
+                before it feeds the AT_VAC comparison or the HV permit, and the clamped
+                value is written back so the effective setpoint stays visible through
+                EPICS
+              - M_SetBits() only accepts a terminal bit count inside the analog input
+                terminal's span, so a bogus count cannot corrupt the conversion
+    History : 2026-11-30 validate and clamp the gauge setpoints against rMinPressure and
+              rMaxPressure at entry instead of using the caller's values unchecked,
+              surface the clamped value, bound M_SetBits() to the terminal span and drop
+              the dead zero-substitution on the by-value PG input (task #577)
+*)
 
 FUNCTION_BLOCK FB_MKS909_RBK EXTENDS FB_GaugeBase
 
@@ -20,28 +41,30 @@ VAR_IN_OUT
 END_VAR
 VAR
     rV : REAL;
-    rMaxPressure	:	REAL := 5E-2; //Torr
-    rMinPressure	:	REAL := 1E-10; //Torr
+    rMaxPressure	:	REAL := 5E-2; //Torr - top of the gauge span, every setpoint is clamped to it
+    rMinPressure	:	REAL := 1E-10; //Torr - bottom of the gauge span, every setpoint is clamped to it
     rOffPressure	:	REAL := 0.0;
     timer:TON;
-    (*Default set point 50 mT*)
-    rDefaultVAC_SP: REAL := 9E-3; // as per manual
     iTermBits: UINT := 30518 ; // The terminal's maximum value in bits default el3174 as per vacuum architecture
+    rHVRelease_PR : REAL; // HV release threshold, PRO_SP + SP_HYS clipped to the gauge span [Torr]
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
     q_xHV_DIS AT %Q* : BOOL := TRUE; // Active Low
     i_xGauge_ON AT %I*	: BOOL; //  True when gauge has power  // 'TcLinkTo' (EL1084) ^Input
 
 END_VAR
+VAR CONSTANT
+    uiMinTermBits	:	UINT := 1; // lowest usable analog terminal raw count, 0 would divide by zero
+    uiMaxTermBits	:	UINT := 32767; // 16 bit analog input terminal full scale
+END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* Standard MKS 9XX series conversion *)
 (* works for 972 and 925 *)
 
-//Default setpoint 50 mT
-IF PG.rVAC_SP = 0 THEN
-    PG.rVAC_SP := rDefaultVAC_SP;
-END_IF
+(* Validate/clamp every externally supplied setpoint into the gauge span before it is
+   used by the AT_VAC comparison or the HV permit *)
+ACT_ValidateSetpoints();
 // check no div by zero
 If (iTermBits=0) THEN iTermBits := 30518;END_IF
 rV := 10*INT_TO_REAL(IG.i_iPRESS_R)/iTermBits;
@@ -74,7 +97,7 @@ IF (PG.rPRESS <= IG.rPRO_SP)  AND (PG.xPRESS_OK) THEN
          IG.q_xHV_DIS := IG.xHV_SW;
          IG.xILKOk := TRUE;
     ELSIF NOT IG.q_xHV_DIS AND timer.Q THEN
-        IF IG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) OR PG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) THEN
+        IF IG.rPRESS > rHVRelease_PR OR PG.rPRESS > rHVRelease_PR THEN
         IG.q_xHV_DIS := FALSE;
         IG.xHV_SW := FALSE;
         END_IF
@@ -176,6 +199,21 @@ IF NOT (IG.rHYS_PR = rHYS_PR) THEN
 END_IF;]]></ST>
       </Implementation>
     </Action>
+    <Action Name="ACT_ValidateSetpoints" Id="{8f0a4c62-5f7b-4a51-9c33-2b9a6d4e7c18}">
+      <Implementation>
+        <ST><![CDATA[(* Clamp the externally supplied pressure setpoints into the gauge's vendor span
+   [rMinPressure, rMaxPressure] before they are used, and use only the clamped values from
+   that point on. The clamped value is written back into the setpoint so that the effective
+   value is what EPICS shows; M_ClampSetpoint() reports every replacement on the shared
+   logger. *)
+IG.rVAC_SP := M_ClampSetpoint(rRequest := IG.rVAC_SP, sName := 'VAC_SP');
+IG.rPRO_SP := M_ClampSetpoint(rRequest := IG.rPRO_SP, sName := 'PRO_SP');
+IG.rHYS_PR := M_ClampSetpoint(rRequest := IG.rHYS_PR, sName := 'SP_HYS');
+
+(* The HV release threshold must stay inside the gauge span as well *)
+rHVRelease_PR := MIN(rMaxPressure, IG.rPRO_SP + IG.rHYS_PR);]]></ST>
+      </Implementation>
+    </Action>
     <Method Name="M_AutoOn" Id="{6fde0073-91f6-4cb9-bbee-4ff5715804d3}">
       <Declaration><![CDATA[METHOD M_AutoOn : BOOL
 VAR_INPUT
@@ -186,13 +224,56 @@ END_VAR
       </Implementation>
     </Method>
     <Method Name="M_SetBits" Id="{a0b5c519-56d7-42f9-be00-fe9985112627}">
-      <Declaration><![CDATA[METHOD M_SetBits : BOOL
+      <Declaration><![CDATA[(* Accept the analog input terminal's full-scale raw count. A count outside the terminal
+   span cannot scale the input into a meaningful pressure, so it is rejected: the last
+   valid count is kept, the caller gets FALSE and the rejection is reported on the shared
+   logger. *)
+METHOD M_SetBits : BOOL
 VAR_INPUT
     TermBits : UINT; // The terminal's maximum value in bits
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[This^.iTermBits := TermBits;]]></ST>
+        <ST><![CDATA[M_SetBits := FALSE;
+
+IF (TermBits < uiMinTermBits) OR (TermBits > uiMaxTermBits) THEN
+    fbLogger(sMsg := CONCAT('Rejected analog terminal bit count outside the terminal span, kept the previous value: ',
+                            UINT_TO_STRING(TermBits)),
+             eSevr := TcEventSeverity.Warning);
+    RETURN;
+END_IF
+
+This^.iTermBits := TermBits;
+M_SetBits := TRUE;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_ClampSetpoint" Id="{3c7d5e91-8a42-4b6f-bd15-6e0c9a2f4711}">
+      <Declaration><![CDATA[(* Clamp one externally supplied setpoint into the gauge's vendor span
+   [rMinPressure, rMaxPressure]. A request inside the span is returned unchanged; an
+   out-of-span request is replaced by the nearest span limit, and a request that is not a
+   number (NaN) by the low limit, so a corrupt request can never enable the high voltage.
+   Every replacement is reported on the shared logger. *)
+METHOD M_ClampSetpoint : REAL
+VAR_INPUT
+    rRequest : REAL;        // requested setpoint [Torr]
+    sName    : T_MaxString; // setpoint name used in the diagnostics message
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[M_ClampSetpoint := rRequest;
+
+IF (rRequest <> rRequest) THEN // NaN: not a usable number, use the safe low limit
+    M_ClampSetpoint := rMinPressure;
+ELSIF (rRequest < rMinPressure) THEN
+    M_ClampSetpoint := rMinPressure;
+ELSIF (rRequest > rMaxPressure) THEN
+    M_ClampSetpoint := rMaxPressure;
+ELSE
+    RETURN; // request is inside the gauge span
+END_IF
+
+fbLogger(sMsg := CONCAT('Gauge setpoint outside the gauge span, clamped to the nearest limit: ', sName),
+         eSevr := TcEventSeverity.Warning);]]></ST>
       </Implementation>
     </Method>
   </POU>
