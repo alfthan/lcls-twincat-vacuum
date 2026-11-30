@@ -1,8 +1,37 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VRC_EBD" Id="{2d64f56d-4c72-4bd6-8f7c-38b44c217f1d}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block is similar to the FB_VGC, except it has 2 outputs to actuate the Valve*)
-(* This Function Block Implements Basic Functionality for certain types of valves e.g Turbo Isolation valves, Apperture Valve *)
+    <Declaration><![CDATA[(* FB_VRC_EBD : Vacuum valve controller for single acting valves that are actuated by two parallel open
+   outputs (q_xOPN_DO and q_xOPN_DO_2). Variant of FB_VRC that carries the same control contract
+   and the same EPICS interface.
+
+   Purpose: implements the shared vacuum valve contract for turbo isolation and aperture valves:
+     * position state machine OPEN / OPEN_F / CLOSED / MOVING / INVALID, evaluated from the open and
+       closed limit switches together with the open command, where a valve that is commanded open
+       while the closed limit switch is still made is INVALID, never CLOSED;
+     * external interlock handling: the external interlock is only ever handled here, the caller owns
+       the interlock logic (i_xExtILK_OK);
+     * override (FORCE_OPN) logic: opens the valve only after tOvrd of a continuously set FORCE_OPN bit,
+       drops the bit after tonDelOK sees a healthy interlock, and drops it immediately when the system
+       override (i_xOverrideMode) is removed;
+     * open and close timeout alarms, latched until ALM_RST is received;
+     * the EPICS PV mapping carried by ST_VRC / ST_ValveBase (OPN_SW, ALM_RST, FORCE_OPN, OVRD_ON,
+       EXT_ILK_OK, OPN_OK, OPN_DI, CLS_DI, OPN_DO, POS_STATE, STATE, ERROR, ErrMsg).
+
+   Usage: call once per PLC cycle. Wire i_xExtILK_OK to the device interlock function (e.g.
+   F_TURBO_VRC_ILK) and i_xOverrideMode to the global vacuum override bit. Command the valve
+   with iq_stValve.pv_xOPN_SW (or M_Set_OPN_SW); clear a latched fault by setting iq_stValve.pv_xAlmRst,
+   the fault stays latched until that reset is received.
+
+   Objectives: a fault is only cleared by an explicit ALM_RST, the FORCE_OPN bit is released as soon as
+   the system override goes away, and a stuck or commanded-open-but-closed valve is reported INVALID
+   (with an Invalid Valve Position fault) so the interlock logic is never told the valve is closed.
+
+   History: 2019-06-20 ghalym - created as the two output (EBD) valve variant of FB_VRC.
+            2026-11-30 - re-synchronised with FB_VRC after ECS-11282: added ACT_ResetAlarms, the
+                         override release guard, the OPEN_F / INVALID position evaluation and the
+                         first scan state initialisation.
+*)
 (* Note Interlock Logic is External *)
 FUNCTION_BLOCK FB_VRC_EBD EXTENDS FB_Valve
 VAR_IN_OUT
@@ -46,13 +75,18 @@ fbFSInit( CLK := TRUE, Q => xFirstPass);
 IF xFirstPass THEN
     iq_stValve.eVGC_State := Vented;
     iq_stValve.pv_xOPN_SW := FALSE;
+    ePrevState := INVALID;
 END_IF
 
 
 ///Check valve position
-IF NOT iq_stValve.i_xClsLS AND iq_stValve.i_xOpnLS THEN
+IF iq_stValve.i_xClsLS AND  iq_stValve.i_xOpnLS THEN
+    iq_stValve.eState:=INVALID;
+ELSIF NOT iq_stValve.i_xClsLS AND iq_stValve.i_xOpnLS AND iq_stValve.q_xOPN_DO THEN
     iq_stValve.eState:=OPEN;
-ELSIF iq_stValve.i_xClsLS AND NOT iq_stValve.i_xOpnLS THEN
+ELSIF NOT iq_stValve.i_xClsLS AND iq_stValve.i_xOpnLS AND NOT iq_stValve.q_xOPN_DO THEN
+    iq_stValve.eState:=OPEN_F;
+ELSIF iq_stValve.i_xClsLS AND NOT iq_stValve.i_xOpnLS AND NOT iq_stValve.q_xOPN_DO THEN
     iq_stValve.eState:=CLOSED;
 ELSIF NOT iq_stValve.i_xClsLS AND NOT iq_stValve.i_xOpnLS THEN
     iq_stValve.eState:=MOVING;
@@ -87,13 +121,15 @@ IF rtOK.Q AND iq_stValve.pv_xOvrdOpn THEN
     fbLogger(sMsg:='Override expired', eSevr:=TcEventSeverity.Warning);
 END_IF
 
+// Release the Force Open bit when the system override is false
+IF NOT(i_xOverrideMode) THEN  iq_stValve.pv_xOvrdOpn :=FALSE; END_IF
 //Override timer
-tonOvrd(IN:=iq_stValve.pv_xOvrdOpn, PT:=T#10S);
+tonOvrd(IN:=iq_stValve.pv_xOvrdOpn, PT:=tOvrd);
 
 (* Here's where the valve opens *)
 iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
 
-///Check valve moving postion timout
+///Check valve moving position timeout
 IF NOT iq_stValve.i_xClsLS AND tCLStimeout.Q THEN
     iq_stValve.bErrorPresent := TRUE;
     iq_stValve.sErrorMessage := ' Close Timeout';
@@ -117,7 +153,10 @@ tCLStimeout(IN:= NOT iq_stValve.q_xOPN_DO, PT := tTimeOutDuration);
 ACT_IO();
 
 // Log States and triggers
-ACT_Logger();]]></ST>
+ACT_Logger();
+
+(*Reset Alarms*)
+ACT_ResetAlarms();]]></ST>
     </Implementation>
     <Action Name="ACT_IO" Id="{c0be74a4-7c48-4930-969d-53ad2264e18b}">
       <Implementation>
@@ -169,6 +208,16 @@ IF tAction.Q THEN fbLogger(sMsg:='Valve commanded open', eSevr:=TcEventSeverity.
 tOverrideActivated(CLK:= (tonOvrd.Q AND i_xOverrideMode));
 IF tOverrideActivated.Q THEN fbLogger(sMsg:='Valve override mode activated', eSevr:=TcEventSeverity.Warning); END_IF
 ]]></ST>
+      </Implementation>
+    </Action>
+    <Action Name="ACT_ResetAlarms" Id="{6f3a1d92-8c4e-4b57-9d21-3ab7c5e04f18}">
+      <Implementation>
+        <ST><![CDATA[iq_stValve.bErrorPresent R= iq_stValve.pv_xAlmRst;
+
+IF ( iq_stValve.pv_xAlmRst) THEN
+    iq_stValve.sErrorMessage :='';
+     iq_stValve.pv_xAlmRst := FALSE;
+END_IF]]></ST>
       </Implementation>
     </Action>
     <Method Name="M_IsClosed" Id="{4e438a9f-4342-41bd-a380-0da74e2a5082}">
