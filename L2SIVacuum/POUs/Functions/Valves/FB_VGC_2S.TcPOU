@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VGC_2S" Id="{354eb9e9-ed86-48ed-95be-ed5a714fad20}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block implements basic functionality for Isolation Gate Valves with 2 pressure setpoints*)
@@ -7,7 +7,12 @@
 less than the maximum differential pressure.
 2. This rule persists until the pressures on both sides are lower than the vacuum-setpoints.
 3. Once at-vac, the valve will close if the pressure on either side rises above the setpoint.*)
-(*This function block also implements PMPS and EPS interlocks, as well as Fast MPS trigger*)
+(*This function block also implements PMPS and EPS interlocks, as well as Fast MPS trigger.
+The EPS permit i_xEPS_OK (published as EPS_OK) is enforced: it is ANDed into the valve
+interlock sum xOPN_OK, so a FALSE EPS signal blocks the valve from opening and closes it
+if it is already open. Losing EPS while the valve is open latches the external interlock
+fault xERR_ExtFault, which is cleared by the alarm reset. The vacuum override
+(pv_xOvrdOpn) does NOT bypass the EPS interlock.*)
 {attribute 'no_check'}
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_VGC_2S Extends FB_Valve
@@ -27,7 +32,7 @@ VAR_INPUT
     {attribute 'pytmc' := '
     pv: EPS_OK
     '}
-    i_xEPS_OK:	BOOL	:= TRUE; (*External EPS interlock, Set to TRUE when no EPS interlock is required, otherwise set to correct interlock signal*)
+    i_xEPS_OK:	BOOL	:= TRUE; (*External EPS interlock permit, published as EPS_OK. Set to TRUE when no EPS interlock is required, otherwise set it to the EPS interlock signal. It is enforced by this FB, see the interlock evaluation below*)
     i_xExt_OK: BOOL; (*Other External Interlock, Set to True when no external interlock is required. If this Valve is neigboring a Fast Shutter this should be linked to the fast shutter xVAC_FAULT_OK*)
     i_xOverrideMode : BOOL; (*To be linked to global override bit. This Overrides Vacuum logic only, EPS, MPS and PMPS are still enforces*)
     // Reset fault
@@ -135,8 +140,9 @@ the valve is to be used in a UHV section.
 
 Hysteresis is employed to ensure a smooth transition from vented/pumping down, to at-vac.
 
-Finally, an override system is built in so you can bypass all the interlocking logic and
-get back online.
+Finally, an override system is built in so you can bypass the vacuum interlocking logic and
+get back online. The override never bypasses the EPS or MPS permits.
+The EPS permit i_xEPS_OK is ANDed into xOPN_OK, so a FALSE EPS signal blocks opening.
 *)
 (* 10/1/2018 Margaret Ghaly included EPS, PMPS Checkes and MPS trigger signals*)
 
@@ -276,7 +282,7 @@ CASE iq_stValve.eVGC_State OF
         END_IF
 
     ERR_ExtFault:
-        IF NOT (iq_stValve.xERR_ExtFault) AND (i_xExt_OK) THEN
+        IF NOT (iq_stValve.xERR_ExtFault) AND (i_xExt_OK) AND (i_xEPS_OK) THEN
             IF iq_stValve.xAT_VAC AND (NOT (iq_stValve.xERR_DifPres)) AND (NOT (iq_stValve.xERR_SP)) AND (NOT (iq_stValve.xERR_ExtFault))THEN
                 iq_stValve.eVGC_State := AtVacuum;
             ELSE
@@ -285,17 +291,19 @@ CASE iq_stValve.eVGC_State OF
         END_IF
 END_CASE
 
-IF (NOT i_xExt_OK) AND (iq_stValve.eState=OPEN)  THEN
+(* Losing an always enforced external interlock (Ext or EPS) while the valve is open is latched
+as an external fault, and cleared only by the alarm reset *)
+IF ((NOT i_xExt_OK) OR (NOT i_xEPS_OK)) AND (iq_stValve.eState=OPEN)  THEN
     iq_stValve.eVGC_State := ERR_ExtFault;
     iq_stValve.xERR_ExtFault := TRUE;
 END_IF
 
-// Interlock evaluation - with bypass for DP ILK bypass
+// Interlock evaluation - with bypass for DP ILK bypass. The EPS permit is always enforced.
 ///////////////////////////////////////////////
 IF i_xDis_DPIlk THEN
-    iq_stValve.xOPN_OK := iq_stValve.xEXT_OK; // AND iq_stValve.xDP_OK ;
+    iq_stValve.xOPN_OK := iq_stValve.xEXT_OK AND i_xEPS_OK; // AND iq_stValve.xDP_OK ;
 ELSE
-    iq_stValve.xOPN_OK := iq_stValve.xEXT_OK AND iq_stValve.xAT_VAC;
+    iq_stValve.xOPN_OK := iq_stValve.xEXT_OK AND iq_stValve.xAT_VAC AND i_xEPS_OK;
 END_IF
 
 
@@ -333,13 +341,14 @@ rtOpen(CLK:= iq_stValve.pv_xOPN_SW);
 IF NOT(i_xPMPS_OK) THEN
     ACT_PMPS();
 END_IF
-(*when interlock is lost the Valve closes regardless of the status of the PMPS and EPS*)
+(*Losing xOPN_OK (vacuum, EXT or EPS) closes the valve regardless of the status of the PMPS arbiter.
+The override (tonOvrd.Q) bypasses the vacuum logic only, it is still gated by the EPS permit*)
 xPMPS_OK := i_xPMPS_OK OR (bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
 IF NOT (iq_stValve.xOPN_OK) THEN
     iq_stValve.pv_xOPN_SW:= FALSE; // Reset switch after inlk is lost
-    iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW  AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
+    iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW  AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode AND i_xEPS_OK);
 ELSIF xPMPS_OK THEN
-    iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW  AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
+    iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW  AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode AND i_xEPS_OK);
 //ELSIF NOT (i_xPMPS_OK) THEN
     // Only override mode
     //iq_stValve.q_xOPN_DO := (tonOvrd.Q AND i_xOverrideMode);

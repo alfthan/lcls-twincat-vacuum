@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VRC_NO_FFO" Id="{c495bbea-0449-471b-ac8a-8e043f5385ad}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block is different from the regular VRC in that CLOSING must be permitted. *)
@@ -121,7 +121,9 @@ ACT_Logger();
 IF NOT(i_xPMPS_OK) THEN
     ACT_PMPS();
 END_IF
-(*when interlock is lost the Valve closes regardless of the status of the PMPS and EPS*)
+(*when the close interlock xCLS_OK (i.e. i_xExtILK_OK) is lost the Valve opens regardless of the
+status of the PMPS arbiter. This FB has no separate EPS permit: the EPS interlock is wired into
+i_xExtILK_OK by the caller*)
 xPMPS_OK := i_xPMPS_OK OR (bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
 IF NOT (iq_stValve.xCLS_OK) THEN
     iq_stValve.pv_xCLS_SW:= FALSE; // Reset switch after inlk is lost

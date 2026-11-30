@@ -1,7 +1,22 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VGC_Test" Id="{f7068602-850f-4f85-937b-c57c62973b92}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_VGC_Test EXTENDS TcUnit.FB_TestSuite
+    <Declaration><![CDATA[(* Unit tests for FB_VGC*)
+(* Purpose: the interlock sum xOPN_OK of FB_VGC gates the valve. These tests check that the
+valve cannot be opened while an interlock is unsatisfied, and that the external EPS permit
+i_xEPS_OK (published to EPICS as EPS_OK) is enforced by the function block.*)
+(* Usage: instantiated by PRG_Test. Each case runs one FB cycle through M_Call, with the gauge
+inputs prepared by M_SetGauges. PMPS is switched off in the cases so that they depend only on
+the vacuum and external interlocks. The valve IO (limit switches and coil) is not linked in
+this library project, so only the interlock sum and the valve command can be observed.*)
+(* Objectives:
+1. A valve with an unsatisfied interlock never gets an open command.
+2. A FALSE EPS signal alone blocks the valve, even when vacuum and EXT interlocks are OK.
+3. The valve opens again once EPS is restored.*)
+(* History:
+2026-11-30 - The cases now actually call the FB (it was never called before) and the EPS
+interlock cases were added. [agent] *)
+FUNCTION_BLOCK FB_VGC_Test EXTENDS TcUnit.FB_TestSuite
 VAR_INPUT
 END_VAR
 VAR_OUTPUT
@@ -11,13 +26,15 @@ VAR
     US_IG : ST_VG;
     DS_IG : ST_VG;
     io_fbFFHWO    :    FB_HardwareFFOutput;
+    fbArbiter     :    FB_Arbiter(3); // Test only, never used: the cases switch PMPS off
     TotalTests : INT:=0;
     ex               : __SYSTEM.ExceptionCode;
 END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[M_INIT();
-M_Interlock();]]></ST>
+M_Interlock();
+M_EPSInterlock();]]></ST>
     </Implementation>
     <Method Name="M_Check_State" Id="{323f8a43-3288-4a88-896a-0ee6bf963246}">
       <Declaration><![CDATA[METHOD M_Check_State
@@ -36,39 +53,12 @@ END_VAR
 ]]></Declaration>
       <Implementation>
         <ST><![CDATA[TEST('VGC_Startup');
-This^.US_IG.rPRESS := 1E-9;
-This^.US_IG.xPRESS_OK := TRUE;
-This^.US_IG.xAT_VAC := TRUE;
-
-This^.DS_IG.rPRESS := 1E-9;
-This^.DS_IG.xPRESS_OK := TRUE;
-
-(*This^.VGC(
-    i_stUSG:= This^.US_IG,
-    i_stDSG:= This^.DS_IG ,
-    i_xDis_DPIlk:= FALSE,
-    i_xEPS_OK:= TRUE ,
-    //i_xPMPS_OK:= TRUE,
-    i_xExt_OK:= TRUE,
-    i_xOverrideMode:= ,
-    i_xReset:= ,
-    iq_stValve=> ,
-    xMPS_OK=> ,
-    io_fbFFHWO:= This^.io_fbFFHWO,
-    fbArbiter:=g_fbArbiter);
-*)
-AssertFalse(This^.VGC.iq_stValve.pv_xOPN_SW,'VGC pv_xOPN_SW is set to true');
-AssertFalse(VGC.iq_stValve.q_xOPN_DO,'VGC q_xOPN_DO is set to true');
-TEST_FINISHED_NAMED('VGC_Startup');
-
-
-
-
-
-
-
-
-]]></ST>
+// The first PLC pass forces the valve closed and clears the open request
+M_SetGauges(bAtVac := TRUE);
+M_Call(i_xEPSPermit := TRUE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW, 'VGC pv_xOPN_SW is set to true');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to true');
+TEST_FINISHED_NAMED('VGC_Startup');]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Interlock" Id="{35580cdf-b62c-4fb5-b5f0-7ced6771af19}">
@@ -80,69 +70,107 @@ END_VAR
       <Implementation>
         <ST><![CDATA[// Test interlock is active and attempting to open valve
 TEST('VGC_Interlock_Active');
-This^.US_IG.xPRESS_OK := FALSE;
-This^.DS_IG.xPRESS_OK := FALSE;
-VGC.M_Set_OPN_SW(TRUE);
-// run the function block one more time
-(*VGC(
-    i_stUSG:= US_IG,
-    i_stDSG:= DS_IG ,
-    i_xDis_DPIlk:= FALSE,
-    i_xEPS_OK:= TRUE ,
-    i_xPMPS_OK:= TRUE ,
-    i_xExt_OK:= TRUE,
-    i_xOverrideMode:= ,
-    i_xReset:= ,
-    iq_stValve=> ,
-    xMPS_OK=> ,
-    io_fbFFHWO:= io_fbFFHWO);*)
-AssertFalse(VGC.iq_stValve.pv_xOPN_SW,'VGC pv_xOPN_SW is set to true');
-AssertFalse(VGC.iq_stValve.q_xOPN_DO,'VGC q_xOPN_DO is set to true');
+This^.M_SetGauges(bAtVac := FALSE);
+This^.VGC.M_Set_OPN_SW(TRUE);
+This^.M_Call(i_xEPSPermit := TRUE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.xOPN_OK, 'VGC xOPN_OK is set to true with the gauges off setpoint');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW, 'VGC pv_xOPN_SW is set to true');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to true');
 TEST_FINISHED_NAMED('VGC_Interlock_Active');
+
 // Test interlock is not active and attempting to open valve
 TEST('VGC_Interlock_OK');
-This^.US_IG.xPRESS_OK := TRUE;
-This^.DS_IG.xPRESS_OK := TRUE;
-VGC.M_Set_OPN_SW(TRUE);
-// run the function block one more time
-(*VGC(
-    i_stUSG:= US_IG,
-    i_stDSG:= DS_IG ,
-    i_xDis_DPIlk:= FALSE,
-    i_xEPS_OK:= ,
-    i_xPMPS_OK:= ,
-    i_xExt_OK:= ,
-    i_xOverrideMode:= ,
-    i_xReset:= ,
-    iq_stValve=> ,
-    xMPS_OK=> ,
-    io_fbFFHWO:= io_fbFFHWO);*)
-AssertTrue(VGC.iq_stValve.pv_xOPN_SW,'VGC pv_xOPN_SW is set to false');
-AssertTrue(VGC.iq_stValve.q_xOPN_DO,'VGC q_xOPN_DO is set to false');
+This^.M_SetGauges(bAtVac := TRUE);
+This^.VGC.M_Set_OPN_SW(TRUE);
+This^.M_Call(i_xEPSPermit := TRUE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.xOPN_OK, 'VGC xOPN_OK is set to false with every interlock satisfied');
+AssertTrue(VGC.iq_stValve.pv_xOPN_SW, 'VGC pv_xOPN_SW is set to false');
+AssertTrue(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to false');
 TEST_FINISHED_NAMED('VGC_Interlock_OK');
+
 // Test interlock ok lost while valve is open
 TEST('VGC_Interlock_Lost');
-This^.US_IG.xPRESS_OK := False;
-This^.DS_IG.xPRESS_OK := TRUE;
-// run the function block one more time
-(*VGC(
-    i_stUSG:= US_IG,
-    i_stDSG:= DS_IG ,
-    i_xDis_DPIlk:= FALSE,
-    i_xEPS_OK:= ,
-    i_xPMPS_OK:= ,
-    i_xExt_OK:= ,
-    i_xOverrideMode:= ,
-    i_xReset:= ,
-    iq_stValve=> ,
-    xMPS_OK=> ,
-    io_fbFFHWO:= io_fbFFHWO);*)
-AssertFalse(VGC.iq_stValve.pv_xOPN_SW,'VGC pv_xOPN_SW is set to true');
-AssertFalse(VGC.iq_stValve.q_xOPN_DO,'VGC q_xOPN_DO is set to true');
-TEST_FINISHED_NAMED('VGC_Interlock_Lost');
+This^.M_SetGauges(bAtVac := FALSE);
+This^.M_Call(i_xEPSPermit := TRUE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.xOPN_OK, 'VGC xOPN_OK is set to true after losing at-vacuum');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW, 'VGC pv_xOPN_SW is set to true');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to true');
+TEST_FINISHED_NAMED('VGC_Interlock_Lost');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_EPSInterlock" Id="{8f1d2a41-5c6b-4d2e-9a77-3b0e6c5d41a2}">
+      <Declaration><![CDATA[(* EPS interlock cases: i_xEPS_OK is declared and published as EPS_OK, so it has to be
+enforced by the FB and not only by the caller *)
+METHOD M_EPSInterlock
+VAR//_INPUT
 
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Vacuum and EXT interlock satisfied, only EPS is false: the valve must stay closed
+TEST('VGC_EPS_Interlock_Blocks');
+This^.M_SetGauges(bAtVac := TRUE);
+This^.VGC.M_Set_OPN_SW(TRUE);
+This^.M_Call(i_xEPSPermit := FALSE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.xOPN_OK, 'VGC xOPN_OK is set to true with the EPS interlock tripped');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW, 'VGC pv_xOPN_SW is set to true with the EPS interlock tripped');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to true with the EPS interlock tripped');
+TEST_FINISHED_NAMED('VGC_EPS_Interlock_Blocks');
 
-]]></ST>
+// EPS restored: the valve opens again, the EPS permit is not latched by the FB itself
+TEST('VGC_EPS_Interlock_Recovers');
+This^.VGC.M_Set_OPN_SW(TRUE);
+This^.M_Call(i_xEPSPermit := TRUE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.xOPN_OK, 'VGC xOPN_OK is set to false after the EPS interlock recovered');
+AssertTrue(VGC.iq_stValve.q_xOPN_DO, 'VGC q_xOPN_DO is set to false after the EPS interlock recovered');
+TEST_FINISHED_NAMED('VGC_EPS_Interlock_Recovers');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Call" Id="{2c7a9f30-1d84-4b6f-8e05-6a94b2d3c7f1}">
+      <Declaration><![CDATA[(* Runs one cycle of the valve FB with the gauge inputs prepared by M_SetGauges *)
+METHOD M_Call
+VAR_INPUT
+    i_xEPSPermit : BOOL; // Value for FB_VGC.i_xEPS_OK, the EPS interlock permit
+    i_xExtPermit : BOOL; // Value for FB_VGC.i_xExt_OK, the other external interlock permit
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[This^.VGC(
+    i_stUSG := This^.US_IG,
+    i_stDSG := This^.DS_IG,
+    i_xDis_DPIlk := FALSE,
+    i_xPMPS_OK := TRUE, // Skip the BPTM and the arbiter, PMPS is not part of these tests
+    i_xEPS_OK := i_xEPSPermit,
+    i_xExt_OK := i_xExtPermit,
+    i_xOverrideMode := FALSE,
+    i_xReset := FALSE,
+    i_sDevName := 'VGC_TEST',
+    i_nTransitionRootID := 1000,
+    iq_stValve => ,
+    xMPS_OK => ,
+    io_fbFFHWO := This^.io_fbFFHWO,
+    fbArbiter := This^.fbArbiter);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_SetGauges" Id="{5e4b83c2-7a19-4f6d-b3c8-90d2e1f4a6b5}">
+      <Declaration><![CDATA[(* Prepares the upstream and downstream gauge inputs of the valve *)
+METHOD M_SetGauges
+VAR_INPUT
+    bAtVac : BOOL; // TRUE: both gauges at the at-vacuum setpoint, FALSE: above it and not OK
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF bAtVac THEN
+    This^.US_IG.rPRESS := 1E-9;
+    This^.DS_IG.rPRESS := 1E-9;
+    This^.US_IG.xPRESS_OK := TRUE;
+    This^.DS_IG.xPRESS_OK := TRUE;
+ELSE
+    This^.US_IG.rPRESS := 1E-3;
+    This^.DS_IG.rPRESS := 1E-3;
+    This^.US_IG.xPRESS_OK := FALSE;
+    This^.DS_IG.xPRESS_OK := FALSE;
+END_IF]]></ST>
       </Implementation>
     </Method>
   </POU>

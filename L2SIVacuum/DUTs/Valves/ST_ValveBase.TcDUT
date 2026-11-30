@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_ValveBase" Id="{7bb16a25-da4b-490d-be73-850b3bc57053}">
     <Declaration><![CDATA[TYPE ST_ValveBase :
@@ -72,7 +72,7 @@ STRUCT
     field: ONAM OPN ILK OK ;
     io: i;
      '}
-    xOPN_OK	:	BOOL;	(* Final SUM of DP_OK and EXT_OK, needed because it allows the DP ilk to be switched off, see FB_VGC.Dis_DPIlk *)
+    xOPN_OK	:	BOOL;	(* Final SUM of the open interlocks (DP_OK, EXT_OK and the always enforced EPS permit), needed because it allows the DP ilk to be switched off, see FB_VGC.Dis_DPIlk *)
 
 (* States *)
 {attribute 'pytmc' := '
