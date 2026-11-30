@@ -1,21 +1,99 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="E_VGC" Id="{fcf967d4-478c-4b51-acfa-c0d70935d131}">
-    <Declaration><![CDATA[TYPE E_VGC :
+    <Declaration><![CDATA[(*
+    E_VGC - vacuum state (and vacuum-fault state) of a valve.
+
+    PURPOSE
+        Gives the vacuum/pressure state of a valve one enum for both valve
+        families of this library: the gate-valve state machine of FB_VGC and
+        FB_VGC_2S (vented, at vacuum, and its three latched vacuum faults) and
+        the fast shutter of FB_VFS / FB_VFS_2OO3 (healthy, triggered, and its
+        fault/timeout states).
+
+    USAGE
+        Type of ST_ValveBase.eVGC_State, which FB_VGC / FB_VGC_2S write every
+        cycle and which is published to EPICS as the mbbi PV 'STATE'. FB_VFS
+        and FB_VFS_2OO3 publish their own copy as the interface signal
+        q_eVFS_State. The ten values map in declaration order onto the mbbi
+        states ZRST..NIST declared in ST_ValveBase (Vented, At Vacuum,
+        Differential Pressure, Lost Vacuum, Ext Fault, AT Vacuum, Triggered,
+        Vacuum Fault, Close Timeout, Open Timeout), so the values are
+        positional: never reorder, insert or remove a value, or the state
+        strings of the STATE PV and the operator screens will no longer match
+        the numbers on the wire.
+        Two similar names describe different things: AtVacuum (1) is the gate
+        valve's "pump-down complete" state, while At_Vac (5) is the fast
+        shutter's "no vacuum fault" state. They are separate mbbi states
+        ("At Vacuum" and "AT Vacuum") of the same PV.
+
+    OBJECTIVES
+        - Every value states the physical condition it reports, so a STATE PV
+          can be interpreted without reverse-engineering the call sites.
+        - The fault values (ERR_DiffPress, ERR_LostVac, ERR_ExtFault,
+          Vac_Fault, Cls_Timeout, Opn_Timeout) are the ones that need action:
+          each is latched by its function block and clears only through that
+          block's alarm reset input.
+
+    HISTORY
+        2018-10-12 / Maggie  First release: Vented, AtVacuum, ERR_DiffPress,
+                             ERR_LostVac.
+        2019-12-09 / ghalym  VGC fault latching: added ERR_ExtFault.
+        2020-06-30 / ghalym  VFS and MPS changes (#49): added At_Vac,
+                             Triggered, Vac_Fault, Cls_Timeout, Opn_Timeout.
+        2026-11-30 / scirix agent
+                             Added this header and a comment on every value
+                             (previously undocumented).
+*)
+TYPE E_VGC :
 (
-
+    // 0 "Vented" - valve is vented, or is still pumping down: at least one
+    // gauge is above the at-vacuum setpoint, so xAT_VAC is FALSE. Opening is
+    // inhibited (xOPN_OK requires xAT_VAC) and the differential-pressure limit
+    // is not yet the binding constraint. State set on the first PLC scan, and
+    // the state FB_VGC returns to once a vacuum fault is acknowledged.
     Vented,
+    // 1 "At Vacuum" - pump-down complete: both gauges are below the at-vacuum
+    // setpoint (with hysteresis), xAT_VAC is TRUE and no vacuum fault is
+    // active. The valve is permitted to open and the differential-pressure
+    // interlock is enforced from here on.
     AtVacuum,
+    // 2 "Differential Pressure" - fault: the pressure difference between the
+    // two gauges exceeds rDiffPressAllowed (22.5 Torr), or a gauge reading is
+    // invalid (xPRESS_OK FALSE), i.e. a possible accidental vent across the
+    // valve. Latched in ST_VGC.xERR_DifPres and cleared through pv_xAlmRst.
     ERR_DiffPress,
+    // 3 "Lost Vacuum" - fault: vacuum was lost on one side while the valve was
+    // open or moving (the valve was at vacuum and a gauge has risen above the
+    // setpoint). Latched in ST_VGC.xERR_SP and cleared through pv_xAlmRst.
     ERR_LostVac,
+    // 4 "Ext Fault" - fault: the external interlock i_xExt_OK went FALSE while
+    // the valve was open, i.e. a neighbouring device reported a vacuum fault.
+    // Latched in ST_VGC.xERR_ExtFault and cleared through pv_xAlmRst.
     ERR_ExtFault,
+    // 5 "AT Vacuum" - fast shutter (FB_VFS / FB_VFS_2OO3) healthy: not
+    // triggered, no external vacuum fault, and neither motion timeout has
+    // expired. Physically the same condition as AtVacuum, but a distinct enum
+    // value: it is what the shutter reports, not a state of the gate-valve
+    // state machine.
     At_Vac,
+    // 6 "Triggered" - fast shutter tripped: the vacuum trigger input
+    // i_xTrigger is asserted, so the shutter has been driven closed by a
+    // vacuum event (its neighbouring valves are requested to close as well).
     Triggered,
+    // 7 "Vacuum Fault" - fast shutter fault: the shutter has been tripped (or
+    // lost its pressure / external permit) and the fault is still latched in
+    // FB_VFS.xERR_ExtFault, so VAC_FAULT_OK stays withdrawn until
+    // i_xVAC_FAULT_Reset is given. Reported once the trigger is released.
     Vac_Fault,
+    // 8 "Close Timeout" - fast shutter fault: closing was commanded but the
+    // closed limit switch (i_xClsLS) is still not made after
+    // tCLSTimeOutDuration (0.5 s), so the shutter did not close in time.
     Cls_Timeout,
+    // 9 "Open Timeout" - fast shutter fault: opening was commanded
+    // (q_xOPN_DO) but the open limit switch (i_xOpnLS) is still not made after
+    // tOPNTimeOutDuration (10 s), so the shutter did not open in time.
     Opn_Timeout
-
-
 );
 END_TYPE]]></Declaration>
   </DUT>
