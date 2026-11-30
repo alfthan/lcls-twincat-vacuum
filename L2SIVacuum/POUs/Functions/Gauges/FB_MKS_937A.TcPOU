@@ -30,8 +30,8 @@ END_VAR
 (* 7-15-2015 *)
 (* This function will read the pressure from any gauge on a 937A. *)
 
-rV := 10*INT_TO_REAL(VG.i_iPRESS_R)/32767;
-VG.rPRESS := LREAL_TO_REAL(EXPT(10,rV/0.6-12));
+rV := gc_rAnalogFullScaleV*INT_TO_REAL(VG.i_iPRESS_R)/gc_iTermBitsEL30xx;
+VG.rPRESS := LREAL_TO_REAL(EXPT(gc_rLogDecadeBase,rV/gc_rMKS937CurveSlope-gc_rMKS937ACurveOffset));
 
 
 (* Ion Gauge Protection Functions *)
@@ -53,15 +53,15 @@ END_IF
 
 
 (* Pressure gauge OK checks *)
-VG.xPRESS_OK := (rV <=9.6 ) AND (rV>=0.6); //legacy
+VG.xPRESS_OK := (rV <=gc_rMKS937VPressOkMax ) AND (rV>=gc_rMKS937VPressOkMin); //legacy
 
-IF (rV <=9.6 ) AND (rV>=0.6) THEN
+IF (rV <=gc_rMKS937VPressOkMax ) AND (rV>=gc_rMKS937VPressOkMin) THEN
     VG.eState := Valid; // normal
-ELSIF rV >= 0.18 AND rV <= 0.22 THEN
+ELSIF rV >= gc_rMKS937VValidLoMin AND rV <= gc_rMKS937VValidLoMax THEN
     VG.eState := ValidLo; //LO
-ELSIF rV >= 9.7 AND rV<= 9.9 THEN
+ELSIF rV >= gc_rMKS937VValidHiMin AND rV<= gc_rMKS937VValidHiMax THEN
     VG.eState := ValidHi; //HIGH
-ELSIF rV < 0.18 THEN
+ELSIF rV < gc_rMKS937VValidLoMin THEN
     VG.eState := GaugeDisconnected; //not on
 ELSE
     VG.eState := PressInvalid; //other fault - could be no gauge, controller powering up etc

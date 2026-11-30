@@ -16,7 +16,7 @@ VAR_IN_OUT
 END_VAR
 VAR
     rV : REAL;
-    iTermBits: UINT := 32767 ; // The terminal's maximum value in bits
+    iTermBits: UINT := gc_iTermBitsEL30xx ; // The terminal's maximum value in bits (Constants GVL)
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
 END_VAR
@@ -25,16 +25,16 @@ END_VAR
       <ST><![CDATA[(* Standard MKS 9XX series conversion *)
 (* works for 972 and 925 *)
 // no div by zero
-If (iTermBits=0) THEN iTermBits := 32767;END_IF
-rV := 10*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
+If (iTermBits=0) THEN iTermBits := gc_iTermBitsEL30xx;END_IF
+rV := gc_rAnalogFullScaleV*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
 
-IF (rV > 1) AND (rV <= 7) THEN
-    PG.rPRESS := LREAL_TO_REAL(EXPT(10, 2*rV-11));
+IF (rV > gc_rMKS972VValidMin) AND (rV <= gc_rMKS972VValidMax) THEN
+    PG.rPRESS := LREAL_TO_REAL(EXPT(gc_rLogDecadeBase, gc_rMKS9xxCurveSlope*rV-gc_rMKS9xxCurveOffset));
     PG.xPRESS_OK := TRUE;
     PG.eState := Valid; //Press OK
 ELSE
     PG.xPRESS_OK := FALSE;
-    IF (rV <= 1) THEN PG.eState := GaugeDisconnected;
+    IF (rV <= gc_rMKS972VValidMin) THEN PG.eState := GaugeDisconnected;
         ELSE PG.eState := OoR;
     END_IF
 END_IF

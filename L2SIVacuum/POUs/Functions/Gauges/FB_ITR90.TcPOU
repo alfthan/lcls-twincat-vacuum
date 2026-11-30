@@ -15,7 +15,7 @@ VAR
     rV : REAL;	// input voltage
     rC: REAL := -0.125; // a constant in the manual (pressure unit dependent)
     rK: REAL := 1.0;// Calibration factor C (gas type dependent)
-    iTermBits: UINT := 32767 ; // The terminal's maximum value in bits
+    iTermBits: UINT := gc_iTermBitsEL30xx ; // The terminal's maximum value in bits (Constants GVL)
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
 END_VAR
@@ -25,19 +25,19 @@ END_VAR
 
 (* Real-value calculation *)
 
-rV := 10*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
-PG.rPRESS := (LREAL_TO_REAL(EXPT(10,(rV-7.75)/0.75+rC))) * rK;
+rV := gc_rAnalogFullScaleV*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
+PG.rPRESS := (LREAL_TO_REAL(EXPT(gc_rLogDecadeBase,(rV-gc_rITR90CurveOffset)/gc_rITR90CurveSlope+rC))) * rK;
 
 
 (* Pressure gauge State checks *)
 
 //IF (rV <=9.7 ) AND (rV>=1) THEN
     //PG.eState := Valid; // normal
-IF rV >= 0.5 AND rV <= 4.5 THEN
+IF rV >= gc_rITR90VDisconnected AND rV <= gc_rITR90VValidLoMax THEN
     PG.eState := ValidLo; //LO
-ELSIF rV > 4.5 AND rV<= 9.9 THEN
+ELSIF rV > gc_rITR90VValidLoMax AND rV<= gc_rITR90VValidHiMax THEN
     PG.eState := ValidHi; //HIGH
-ELSIF rV < 0.5 THEN
+ELSIF rV < gc_rITR90VDisconnected THEN
     PG.eState := GaugeDisconnected; //not on
 ELSE
     PG.eState := PressInvalid; //other fault - could be no gauge, controller powering up etc
@@ -46,7 +46,7 @@ END_IF
 
 
 (* Pressure gauge OK checks *)
-PG.xPRESS_OK := (rV <=9.9 ) AND (rV>=0.5);
+PG.xPRESS_OK := (rV <=gc_rITR90VValidHiMax ) AND (rV>=gc_rITR90VDisconnected);
 
 
 (* Setpoint evaluation *)
@@ -69,7 +69,7 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[If (iTermBits=0) THEN iTermBits := 32767;END_IF
+        <ST><![CDATA[If (iTermBits=0) THEN iTermBits := gc_iTermBitsEL30xx;END_IF
 This^.iTermBits := TermBits;]]></ST>
       </Implementation>
     </Method>

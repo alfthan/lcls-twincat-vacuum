@@ -24,7 +24,7 @@ VAR
     rV : REAL;
     GaugeTurnOnTmr : TON;
     tStartupTimer:TON;
-    iTermBits: UINT := 30518 ; // The terminal's maximum value in bits
+    iTermBits: UINT := gc_iTermBitsEL3174 ; // The terminal's maximum value in bits (Constants GVL)
     (*IOs to be linked*)
     /// Controls and I/Os
     i_iPRESS_R AT %I* :INT; // input Pressure // Link to analog Input
@@ -59,13 +59,13 @@ IF (bInit) THEN
     tStartupTimer.IN:=TRUE;
     bInit :=FALSE;
 END_IF
-tStartupTimer(PT:=T#3S);
+tStartupTimer(PT:=gc_tGaugeStartupDelay);
 
 (* 355 Logarithmic Output Conversion, factory default configuration
    EL3174, EL3174-xxxx iTermbits 30518, 10V
 *)
-If (iTermBits=0) THEN iTermBits := 30518;END_IF
-rV := 10*INT_TO_REAL(IG.i_iPRESS_R)/iTermBits;
+If (iTermBits=0) THEN iTermBits := gc_iTermBitsEL3174;END_IF
+rV := gc_rAnalogFullScaleV*INT_TO_REAL(IG.i_iPRESS_R)/iTermBits;
 
 (* Set Guage State based on the Analog voltage*)
 
@@ -77,7 +77,7 @@ ELSIF rV <= vDisconnected AND NOT IG.i_xHV_ON AND IG.q_xHV_DIS THEN
     IG.rPRESS := cDefaultPressure;
 ELSIF rV > vDisconnected AND rV < (vGaugeOff -rDeadband) AND IG.i_xHV_ON AND IG.q_xHV_DIS THEN
     IG.eState := Valid;
-    IG.rPRESS := LREAL_TO_REAL(EXPT(10,((rV*vBase)- vTorr)));
+    IG.rPRESS := LREAL_TO_REAL(EXPT(gc_rLogDecadeBase,((rV*vBase)- vTorr)));
 ELSIF rV >= (vGaugeOff -rDeadband) THEN
     IG.eState := Off;
     IG.rPRESS := cDefaultPressure;
@@ -110,7 +110,7 @@ END_IF
 
 (* Pressure gauge OK checks *)
 
-GaugeTurnOnTmr(IN:=IG.q_xHV_DIS, PT:=T#10S, Q=>IG.xTurnOnTime);
+GaugeTurnOnTmr(IN:=IG.q_xHV_DIS, PT:=gc_tGaugeTurnOnDelay, Q=>IG.xTurnOnTime);
 
 //Backwards compatibility
 IG.xPRESS_OK := (IG.eState = Valid) OR (IG.eState = ValidLo) OR IG.xBAKEOUT;
@@ -205,7 +205,7 @@ IF NOT(bAutoRecoverWrite) OR NOT (bAutoRecover = IG.xAutoOn) THEN
     bAutoRecover := IG.xAutoOn;
     bAutoRecoverWrite := TRUE;
 END_IF;
-stateTimer(PT:=T#10S);
+stateTimer(PT:=gc_tPersistentWriteInterval);
 IF (stateTimer.Q) THEN
     bWasOn := (IG.eState >=Valid );
     stateTimer.IN := FALSE;

@@ -4,6 +4,89 @@
     <Declaration><![CDATA[VAR_GLOBAL CONSTANT
     gc_iSizeOfGGOArray : INT := 50;
     gc_GaugeValidState :	INT := 4;
+    (* ------------------------------------------------------------------
+       Device scaling, calibration, limit and timing values shared by the
+       vacuum gauge and pump function blocks. Each value is declared once
+       here and referenced by name from every FB that needs it, so a
+       terminal change, a recalibration or a different device variant is a
+       single edit instead of a search-and-replace through the logic.
+       ------------------------------------------------------------------ *)
+    (* Analog terminal scaling *)
+    gc_rAnalogFullScaleV        : REAL := 10.0;   // nominal full-scale input voltage of the analog terminals (0-10 V)
+    gc_iTermBitsEL30xx          : UINT := 32767;  // full-scale count of a 16-bit analog input terminal (EL30xx / EL31xx / EP series)
+    gc_iTermBitsEL3174          : UINT := 30518;  // full-scale count of the EL3174 / EL3174-xxxx used by the ion gauge architecture
+    gc_iADCBase                 : INT  := 2;      // raw counts span gc_iADCBase raised to the number of ADC bits (binary ADC)
+    (* Ion gauge supervisory timing, shared by the cold-cathode gauge FBs *)
+    gc_tGaugeStartupDelay       : TIME := T#3S;   // start-up delay before a cold-cathode gauge may be turned on
+    gc_tGaugeTurnOnDelay        : TIME := T#10S;  // warm-up time before xTurnOnTime is asserted
+    gc_tPersistentWriteInterval : TIME := T#10S;  // throttle for writing tunables to the persistent store
+    (* Base of the logarithmic transfer curves: pressure = gc_rLogDecadeBase ** exponent *)
+    gc_rLogDecadeBase           : REAL := 10.0;
+    (* Convectron voltage-to-pressure transfer curve, shared by FB_MKS275 and FB_CVM201.
+       Three polynomial segments joined at gc_rConvectronVBreakLo and gc_rConvectronVBreakMid
+       (MKS 275 manual page 27). *)
+    gc_rConvectronPoly0         : REAL := -0.02585;  // low segment c0 + c1*V + c2*V^2 + c3*V^3 + c4*V^4 + c5*V^5
+    gc_rConvectronPoly1         : REAL := 0.03767;
+    gc_rConvectronPoly2         : REAL := 0.04563;
+    gc_rConvectronPoly3         : REAL := 0.1151;
+    gc_rConvectronPoly4         : REAL := -0.04158;
+    gc_rConvectronPoly5         : REAL := 0.008737;
+    gc_rConvectronNumA0         : REAL := 0.1031;    // middle segment numerator A0 + A1*V + A2*V^2
+    gc_rConvectronNumA1         : REAL := -0.02322;
+    gc_rConvectronNumA2         : REAL := 0.07229;
+    gc_rConvectronDenB0         : REAL := 1.0;       // middle segment denominator B0 + B1*V + B2*V^2 + B3*V^3
+    gc_rConvectronDenB1         : REAL := -0.3986;
+    gc_rConvectronDenB2         : REAL := 0.07438;
+    gc_rConvectronDenB3         : REAL := -0.006866;
+    gc_rConvectronNumC0         : REAL := 100.624;   // high segment numerator C0 + C1*V
+    gc_rConvectronNumC1         : REAL := -20.5623;
+    gc_rConvectronDenD0         : REAL := 1.0;       // high segment denominator D0 + D1*V + D2*V^2
+    gc_rConvectronDenD1         : REAL := -0.37679;
+    gc_rConvectronDenD2         : REAL := 0.0348656;
+    gc_rConvectronVBreakLo      : REAL := 2.842;     // V, low to middle segment boundary
+    gc_rConvectronVBreakMid     : REAL := 4.945;     // V, middle to high segment boundary
+    (* Oerlikon Leybold ITR 90 hot cathode *)
+    gc_rITR90CurveOffset        : REAL := 7.75;   // V, zero-decade voltage of the log transfer curve
+    gc_rITR90CurveSlope         : REAL := 0.75;   // V per decade
+    gc_rITR90VDisconnected      : REAL := 0.5;    // V, at or below this the gauge reads as disconnected
+    gc_rITR90VValidLoMax        : REAL := 4.5;    // V, top of the valid-low band
+    gc_rITR90VValidHiMax        : REAL := 9.9;    // V, top of the valid-high band
+    (* MKS 9XX hot cathode (392 / 972 / 925) logarithmic transfer curve *)
+    gc_rMKS9xxCurveSlope        : REAL := 2.0;    // decades per volt
+    gc_rMKS9xxCurveOffset       : REAL := 11.0;   // decades, zero-pressure exponent offset
+    (* MKS 392 valid-voltage window *)
+    gc_rMKS392VValidMin         : REAL := 0.5;    // V, at or below this the gauge reads as disconnected
+    gc_rMKS392VValidLoMax       : REAL := 3.5;    // V, top of the valid-low band
+    gc_rMKS392VValidMax         : REAL := 6.5;    // V, top of the valid-high band
+    (* MKS 972 / 925 valid-voltage window *)
+    gc_rMKS972VValidMin         : REAL := 1.0;    // V, at or below this the gauge reads as disconnected
+    gc_rMKS972VValidMax         : REAL := 7.0;    // V, top of the valid band
+    (* MKS 909 hot cathode *)
+    gc_rMKS909CurveOffset       : REAL := 10.0;   // decades, zero-pressure exponent offset
+    gc_rMKS909VValidMin         : REAL := 0.1;    // V, bottom of the valid band
+    gc_rMKS909VValidMax         : REAL := 8.7;    // V, top of the valid band
+    gc_rMKS909VOffMax           : REAL := 10.0;   // V, above this the gauge reads as disconnected
+    (* MKS 937A / 937B logarithmic transfer curve and valid-voltage window *)
+    gc_rMKS937CurveSlope        : REAL := 0.6;    // V per decade
+    gc_rMKS937ACurveOffset      : REAL := 12.0;   // decades, 937A zero-pressure exponent offset
+    gc_rMKS937BCurveOffset      : REAL := 7.2;    // decades, 937B zero-pressure exponent offset
+    gc_rMKS937VPressOkMin       : REAL := 0.6;    // V, bottom of the PRESS_OK band
+    gc_rMKS937VPressOkMax       : REAL := 9.6;    // V, top of the PRESS_OK band
+    gc_rMKS937VValidLoMin       : REAL := 0.18;   // V, bottom of the valid-low band
+    gc_rMKS937VValidLoMax       : REAL := 0.22;   // V, top of the valid-low band
+    gc_rMKS937VValidHiMin       : REAL := 9.7;    // V, bottom of the valid-high band
+    gc_rMKS937VValidHiMax       : REAL := 9.9;    // V, top of the valid-high band
+    gc_rMKS937BVValidMax        : REAL := 9.7;    // V, legacy 937B state band is 0.1 V wider than its PRESS_OK band
+    (* Baratron (GCM) capacitance manometer *)
+    gc_rGCMMinPressureRatio     : REAL := 5E-4;   // minimum readable pressure as a fraction of full scale
+    (* Oerlikon / Leybold TD20 serial readbacks (TD20 manual page 23) *)
+    gc_rTD20CurrentScale        : REAL := 0.1;    // A per motor-current count
+    gc_rTD20PowerScale          : REAL := 0.01;   // W per count (0.1 A * 0.1 V)
+    (* Ebara ETC turbo pump analog channels *)
+    gc_rEbaraMaxSpeedRpm          : REAL := 67000.0;  // rpm equivalent of a 10 V ADC input
+    gc_rEbaraSpeedStartThresholdV : REAL := 0.2;      // V, below this the speed reading is treated as zero (~0.16 V noise floor)
+    gc_iEbaraADCCounts            : INT := 16383;     // 14-bit count span of the ETC011M 0-5 V channels
+    gc_iEbaraSpeedFullScaleV      : INT := 5;         // ETC011M speed channels are 0-5 V
 END_VAR
 ]]></Declaration>
   </GVL>

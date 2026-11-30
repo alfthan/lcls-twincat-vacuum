@@ -20,7 +20,7 @@ VAR
     rMinPressure: REAL;
     rHYST_PERC	:	REAL := 0.80;	// Hysteresis percentage
     rV	:REAL;
-    iTermBits: UINT := 32767 ; // The terminal's maximum value in bits
+    iTermBits: UINT := gc_iTermBitsEL30xx ; // The terminal's maximum value in bits (Constants GVL)
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
 END_VAR
@@ -33,12 +33,12 @@ The full-scale pressure times the ratio of the meas.
 voltage to full-scale voltage (10V).
 The minimum pressure is always going to be 5e-4 * F.S.V.*)
 PG.rFULL_SCALE := i_rFULL_SCALE;
-rMinPressure := PG.rFULL_SCALE * 5E-4;
+rMinPressure := PG.rFULL_SCALE * gc_rGCMMinPressureRatio;
 
-If (iTermBits=0) THEN iTermBits := 32767;END_IF
-rV :=MAX((10*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits),0);
+If (iTermBits=0) THEN iTermBits := gc_iTermBitsEL30xx;END_IF
+rV :=MAX((gc_rAnalogFullScaleV*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits),0);
 
-PG.rPRESS := (PG.rFULL_SCALE/10)*rV;
+PG.rPRESS := (PG.rFULL_SCALE/gc_rAnalogFullScaleV)*rV;
 IF PG.rPRESS > (rMinPressure)THEN
     PG.xPRESS_OK := TRUE;
     PG.eState := Valid;

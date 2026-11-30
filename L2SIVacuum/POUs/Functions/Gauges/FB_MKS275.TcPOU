@@ -20,8 +20,8 @@ VAR_OUTPUT
 END_VAR
 VAR
     V : REAL;
-    iTermBits: UINT := 32767 ; // The terminal's maximum value in bits
-    Vlowest: REAL := 10;
+    iTermBits: UINT := gc_iTermBitsEL30xx ; // The terminal's maximum value in bits (Constants GVL)
+    Vlowest: REAL := gc_rAnalogFullScaleV;
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
 END_VAR
@@ -46,8 +46,8 @@ IF PG.rVAC_SP = 0 THEN
 END_IF
 
 (* Real-value calculation *)
-If (iTermBits=0) THEN iTermBits := 32767;END_IF
-V := 10*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
+If (iTermBits=0) THEN iTermBits := gc_iTermBitsEL30xx;END_IF
+V := gc_rAnalogFullScaleV*INT_TO_REAL(PG.i_iPRESS_R)/iTermBits;
 
 Vlowest := MIN(V, Vlowest);
 
@@ -56,19 +56,19 @@ IF V > rDisconnectedBoundary AND V < rValidLoBoundary  THEN
     PG.eState := ValidLo;
 
 ELSIF V >= rValidLoBoundary AND V < rValidLoBoundary +rDeadband  THEN
-    PG.rPRESS := MAX( MinPressure, LREAL_TO_REAL( -0.02585 + 0.03767*V + 0.04563*EXPT(V,2)+ 0.1151*EXPT(V,3) - 0.04158*EXPT(V,4)+ 0.008737*EXPT(V,5)) );
+    PG.rPRESS := MAX( MinPressure, LREAL_TO_REAL( gc_rConvectronPoly0 + gc_rConvectronPoly1*V + gc_rConvectronPoly2*EXPT(V,2) + gc_rConvectronPoly3*EXPT(V,3) + gc_rConvectronPoly4*EXPT(V,4) + gc_rConvectronPoly5*EXPT(V,5)) );
     PG.eState := ValidLo;
 
-ELSIF V >= rValidLoBoundary AND V < 2.842 THEN
-    PG.rPRESS := MAX( MinPressure, LREAL_TO_REAL( -0.02585 + 0.03767*V + 0.04563*EXPT(V,2)+ 0.1151*EXPT(V,3) - 0.04158*EXPT(V,4)+ 0.008737*EXPT(V,5)) );
+ELSIF V >= rValidLoBoundary AND V < gc_rConvectronVBreakLo THEN
+    PG.rPRESS := MAX( MinPressure, LREAL_TO_REAL( gc_rConvectronPoly0 + gc_rConvectronPoly1*V + gc_rConvectronPoly2*EXPT(V,2) + gc_rConvectronPoly3*EXPT(V,3) + gc_rConvectronPoly4*EXPT(V,4) + gc_rConvectronPoly5*EXPT(V,5)) );
     PG.eState := Valid;
 
-ELSIF V >= 2.842 AND V < 4.945 THEN
-    PG.rPRESS := LREAL_TO_REAL((0.1031-0.02322*V+0.07229*EXPT(V,2))/(1-0.3986*V+0.07438*EXPT(V,2)-0.006866*EXPT(V,3)));
+ELSIF V >= gc_rConvectronVBreakLo AND V < gc_rConvectronVBreakMid THEN
+    PG.rPRESS := LREAL_TO_REAL((gc_rConvectronNumA0 + gc_rConvectronNumA1*V + gc_rConvectronNumA2*EXPT(V,2))/(gc_rConvectronDenB0 + gc_rConvectronDenB1*V + gc_rConvectronDenB2*EXPT(V,2) + gc_rConvectronDenB3*EXPT(V,3)));
     PG.eState := Valid;
 
-ELSIF V >= 4.945 AND V < rValidHiBoundary THEN
-    PG.rPRESS := LREAL_TO_REAL((100.624-20.5623*V)/(1-0.37679*V+0.0348656*EXPT(V,2)));
+ELSIF V >= gc_rConvectronVBreakMid AND V < rValidHiBoundary THEN
+    PG.rPRESS := LREAL_TO_REAL((gc_rConvectronNumC0 + gc_rConvectronNumC1*V)/(gc_rConvectronDenD0 + gc_rConvectronDenD1*V + gc_rConvectronDenD2*EXPT(V,2)));
     PG.eState := ValidHi;
 
 ELSIF V <= rDisconnectedBoundary THEN

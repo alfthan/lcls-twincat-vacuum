@@ -73,9 +73,9 @@ IF iq_stPTM.q_RunDO THEN
 END_IF
 
 (* Pump speed calculation *)
-IF iq_stPTM.i_iRawSpeed / (EXPT(2,i_iADCBits)-1) * 10 >= 0.2 THEN //Speed reading appears to zero at ~0.16V
-iq_stPTM.i_diCurSpd := LREAL_TO_DINT(iq_stPTM.i_iRawSpeed/(EXPT(2,i_iADCBits)-1)*67000);
-//V (AI/(2^{# ADC bits} -1 ) * 10[ADC 10V scaling]) * (33600 [Max RPM] - 100) / 5
+IF iq_stPTM.i_iRawSpeed / (EXPT(gc_iADCBase,i_iADCBits)-1) * gc_rAnalogFullScaleV >= gc_rEbaraSpeedStartThresholdV THEN //Speed reading appears to zero at ~0.16V
+iq_stPTM.i_diCurSpd := LREAL_TO_DINT(iq_stPTM.i_iRawSpeed/(EXPT(gc_iADCBase,i_iADCBits)-1)*gc_rEbaraMaxSpeedRpm);
+//Speed = AI/(2^{# ADC bits} -1 ) * gc_rEbaraMaxSpeedRpm (rpm at ADC full scale)
 ELSE
     iq_stPTM.i_diCurSpd := 0;
 END_IF]]></ST>
