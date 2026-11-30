@@ -10,18 +10,41 @@ VAR_IN_OUT
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* This function block is used to map the IO points from the pfeiffer structures
-to the generic turbo structures *)
+      <ST><![CDATA[(* This function block maps the IO points between the Pfeiffer serial
+structures (ST_PfeifferControl / ST_PfeifferStatus) and the generic turbo
+structure (ST_PfeifferPTM).
 
-(* Controls *)
-iq_stPfeiffer_ctrl.xPumpingStation_010 := iq_stPTM.q_RunDO;
-iq_stPfeiffer_ctrl.xMotorPump_023 := 1; //Setting always true because parameter 10 alone can enable/disable the pump
-iq_stPfeiffer_ctrl.uiPowerPct_708 := iq_stPTM.q_uiPowerPct;
-iq_stPfeiffer_ctrl.xErrorAck_009 := iq_stPTM.xResetSW;
+LEGACY DUPLICATE, NOT INSTANTIATED: the maintained serial mapping is
+FB_PTM_Pfeiffer.M_Serial_IO. Both implement the same contract, so read this
+block as documentation of that contract only:
+  * The pump is commanded through the digital I/O of FB_PTM_Pfeiffer
+    (q_RunDO / q_PumpingStation / q_xReset). The serial control fields
+    xPumpingStation_010, xMotorPump_023, uiPowerPct_708 and xErrorAck_009
+    are NOT written any more (see the disabled writes below).
+  * At speed comes from the pump at-speed digital input, not from the
+    serial bit xRotationSpeedAttn_306.
+  * A pump fault is derived from the numeric error code
+    (iErrorCode_303 <> 0), not from the string sErrorCode_303, so a fault
+    is latched even when the string code is empty or unparsable.
+  * Drive current (lrDriveCurrent_310) and the speed setpoint
+    (iSetRotationSpeed_707, 20..100 % of the 1500 Hz nominal frequency,
+    manual page 18) are mapped in addition to the readbacks.
+
+History:
+  2026-11-30  Aligned with FB_PTM_Pfeiffer.M_Serial_IO: DIO control path,
+              DIO at-speed source, numeric fault code, current monitor and
+              speed-setpoint mappings (docs audit task 565).
+*)
+
+(* Controls *) (* Controls is via DIO *)
+//iq_stPfeiffer_ctrl.xPumpingStation_010 := iq_stPTM.q_RunDO;
+//iq_stPfeiffer_ctrl.xMotorPump_023 := 1; //Setting always true because parameter 10 alone can enable/disable the pump
+//iq_stPfeiffer_ctrl.uiPowerPct_708 := iq_stPTM.q_uiPowerPct;
+//iq_stPfeiffer_ctrl.xErrorAck_009 := iq_stPTM.xResetSW;
 
 (* Readbacks *)
 iq_stPTM.i_xAccel := iq_stPfeiffer_stat.xPumpAccelerating_307;
-iq_stPTM.i_xAtSpd := iq_stPfeiffer_stat.xRotationSpeedAttn_306;
+//iq_stPTM.i_xAtSpd := iq_stPfeiffer_stat.xRotationSpeedAttn_306; //The at-speed is already linked via Digital I/Os
 iq_stPTM.i_diCurSpd := iq_stPfeiffer_stat.diActiveRotationSpeed_309;
 iq_stPTM.i_diPwr := iq_stPfeiffer_stat.diDrivePower_316;
 iq_stPTM.i_diElecTemp := iq_stPfeiffer_stat.diTempElec_326;
@@ -29,6 +52,7 @@ iq_stPTM.i_diBtmTemp := iq_stPfeiffer_stat.diTempPmpBot_330;
 iq_stPTM.i_diBrngTemp := iq_stPfeiffer_stat.diTempBearng_342;
 iq_stPTM.i_diMtrTemp := iq_stPfeiffer_stat.diTempMotor_346;
 iq_stPTM.i_uiPowerPctRbk := iq_stPfeiffer_stat.uiPowerPct_708;
+iq_stPTM.i_rCurrentMon := LREAL_TO_REAL(iq_stPfeiffer_stat.lrDriveCurrent_310);
 
 iq_stPTM.xCommTimeout	:=	iq_stPfeiffer_stat.xTimeout;
 iq_stPTM.i_iErrorCode := iq_stPfeiffer_stat.iErrorCode_303;
@@ -41,12 +65,21 @@ IF iq_stPfeiffer_stat.xErrorAcknowledged THEN
     iq_stPTM.xResetSW := FALSE;
 END_IF
 
+(* Fault from the numeric error code, follows FB_PTM_Pfeiffer.M_Serial_IO *)
 IF iq_stPfeiffer_stat.sErrorCode_303 = '' THEN
     ;
-ELSIF iq_stPfeiffer_stat.sErrorCode_303 <> '000000' THEN
+ELSIF iq_stPfeiffer_stat.iErrorCode_303 <> 0 THEN
 iq_stPTM.i_xFault := TRUE;
 ELSE
 iq_stPTM.i_xFault := FALSE;
+END_IF
+
+(* Speed setpoint and speed mode: 707 is a percentage of the nominal frequency *)
+iq_stPfeiffer_ctrl.xSetSpdMode_026 := iq_stPTM.q_bSetSpd;
+iq_stPTM.i_dSetSpd := LIMIT(0, iq_stPTM.i_dSetSpd, 1500); // 1500 Hz nominal frequency
+IF (iq_stPTM.i_dSetSpd <> 0) THEN
+    iq_stPfeiffer_ctrl.iSetRotationSpeed_707 := DINT_TO_INT(iq_stPTM.i_dSetSpd * 100/1500);
+    iq_stPfeiffer_ctrl.iSetRotationSpeed_707 := LIMIT(20, iq_stPfeiffer_ctrl.iSetRotationSpeed_707, 100); // Manual Page 18
 END_IF
 ]]></ST>
     </Implementation>
