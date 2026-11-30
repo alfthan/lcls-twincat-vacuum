@@ -2,7 +2,10 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_SIP" Id="{474c5979-cc75-4ff6-9f68-7f6209db67bf}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a SAES SIP controller.
- Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+ Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr.
+Revision: 2026-11-30 - the ion pump error/timeout fault is now latched and can only be cleared by the operator
+   acknowledge (pv_xFaultAck, FAULT_ACK PV) from a known-safe state [audit finding 989]
+ *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_SIP Extends FB_Pump
 VAR_INPUT
@@ -61,11 +64,30 @@ IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
     stPump.rHVEna_SP := rDefaultHVEna_SP;
 END_IF
 
+(* Fault latching *)
+(* Latch the ion pump fault (controller error or start timeout) so a transient fault cannot
+   be lost between scans, and clear it only when the operator acknowledges (pv_xFaultAck)
+   from a known-safe state: the fault condition has cleared and the HV is off.
+   The HV enable switch and the override do not clear the latch. *)
+IF i_xError OR tPumpStartTimeout.Q THEN
+    stPump.xFaultLatched := TRUE;
+END_IF
+IF stPump.xFaultLatched AND stPump.pv_xFaultAck
+    AND NOT i_xError AND NOT tPumpStartTimeout.Q AND NOT stPump.q_xHVEna_DO THEN
+    stPump.xFaultLatched := FALSE;
+END_IF
+stPump.pv_xFaultAck := FALSE; //Momentary acknowledge: self-clears every scan
+
 (* Interlock *)
 //stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
 
 (* Enable HV *)
-IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
+IF stPump.xFaultLatched THEN
+    //A latched fault keeps the HV off until it is acknowledged from a safe state
+    stPump.q_xHVEna_DO := FALSE;
+    stPump.xHVEna_SW := FALSE;
+    stPump.xILKOk := FALSE;
+ELSIF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
     IF (stPump.xAutoOn) AND NOT (stPump.q_xHVEna_DO) THEN  stPump.q_xHVEna_DO := TRUE;
     ELSE stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
     END_IF
@@ -100,7 +122,7 @@ IF tTimeOutAction.Q THEN  fbLogger(sMsg:='Pump time out.', eSevr:=TcEventSeverit
 
 
 (*Pump STATE*)
-IF tPumpStartTimeout.Q OR i_xError  THEN //Pump timeout
+IF stPump.xFaultLatched THEN //Latched pump timeout or controller error
     stPump.eState := pumpFAULT;
 ELSIF stPump.q_xHVEna_DO AND NOT stPump.i_xHV_DI THEN
     stPump.eState := pumpSTARTING;
@@ -244,7 +266,7 @@ q_IG.sPath := This^.stPump.sPath;
     <Action Name="IO" Id="{3a4a1d4a-f60a-48a4-af8c-976f2bbdfa37}">
       <Implementation>
         <ST><![CDATA[stPump.sIlkDeviceName := This^.i_stGauge.sPath;
-stPump.xError := i_xError;// (stPump.eState = pumpFAULT);
+stPump.xError := stPump.xFaultLatched; //Latched fault summary - see "Fault latching"
 stPump.xOverrideMode := i_xOverrideMode;
 (*inputs*)
 stPump.i_iPRESS:=	i_iPRESS;

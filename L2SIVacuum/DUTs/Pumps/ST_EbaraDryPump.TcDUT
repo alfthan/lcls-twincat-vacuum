@@ -26,6 +26,13 @@ q_xMPStart	:	BOOL; //Main Pump start
     io: i;
     '}
 q_xBPStart	:	BOOL; // Booster Pump start (this can be started by the pump automatically)
+{attribute 'pytmc' := '
+    pv: FAULT_ACK;
+    field: ZNAM FALSE;
+    field: ONAM ACKNOWLEDGE;
+    io: io;
+    '}
+pv_xFaultAck	:	BOOL; //Momentary operator fault acknowledge - clears the latched error (xErr) from a safe state
 
 xBPIlk	:	BOOL;	//Booster pump interlock
 rBPIlkSP	:	REAL := 30; //Booster pump pressure setpoint

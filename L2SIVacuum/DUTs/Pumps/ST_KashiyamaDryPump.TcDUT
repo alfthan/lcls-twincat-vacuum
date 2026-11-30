@@ -64,6 +64,13 @@ STRUCT
     xLspd_IlkENA:   BOOL;
 
 (* EPICS *)
+    {attribute 'pytmc' := '
+    pv: FAULT_ACK;
+    field: ZNAM FALSE;
+    field: ONAM ACKNOWLEDGE;
+    io: io
+    '}
+    pv_xFaultAck     :   BOOL; //Momentary operator fault acknowledge - clears the latched fault (xErr) from a safe state
     //xRunSW		:	BOOL; in Rough PUMP
     {attribute 'pytmc' := '
     pv: RESET_SW;

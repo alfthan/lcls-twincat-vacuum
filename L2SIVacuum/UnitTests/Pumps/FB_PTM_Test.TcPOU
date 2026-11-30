@@ -25,6 +25,7 @@ END_VAR
       <ST><![CDATA[M_INIT();
 M_Interlock();
 M_PTM_EBARA();
+M_FaultLatch();
 cycle:=cycle+1;]]></ST>
     </Implementation>
     <Method Name="M_INIT" Id="{09056c01-bd86-4734-bc9b-0823ada814a0}">
@@ -49,6 +50,29 @@ IF( cycle = 3) THEN
     AssertFalse(fb_PTM_Ebara_010M.iq_stPtm.q_RunDO ,'PTM Ebara011M q_RunDO is set to true');
     AssertFalse(fb_PTM_Ebara_010M.iq_stPtm.q_xProtection ,'PTM Ebara011M q_xProtection is set to True');
     TEST_FINISHED_NAMED('PTM_Ebara011M_Startup');
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_FaultLatch" Id="{f379c2fa-7f3d-4ed6-a951-3fc5d4f03395}">
+      <Declaration><![CDATA[METHOD M_FaultLatch
+(* Exercises the latched pump fault of FB_PTM_Ebara_010M: once latched, only the dedicated
+operator acknowledge (pv_xFaultAck) may clear it - not a run command, not a new block cycle
+and not the ordinary reset switch (RST_SW -> q_xReset). *)
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PTM_Ebara010M_Latched_Fault_Holds');
+IF( cycle = 4) THEN
+    This^.fb_PTM_Ebara_010M.iq_stPTM.xFaultLatched := TRUE;
+    This^.fb_PTM_Ebara_010M.iq_stPTM.xRunSW := TRUE;
+    This^.fb_PTM_Ebara_010M.iq_stPTM.xResetSW := TRUE;
+    This^.fb_PTM_Ebara_010M(i_xExtILKOk:= TRUE , iq_stPTM=> );
+    AssertTrue(This^.fb_PTM_Ebara_010M.iq_stPTM.xFaultLatched , 'Latched pump fault was cleared without an operator acknowledge');
+    AssertFalse(This^.fb_PTM_Ebara_010M.iq_stPTM.q_RunDO , 'Pump run output was set while the fault is latched');
+    AssertTrue(This^.fb_PTM_Ebara_010M.iq_stPTM.eState = pumpFAULT , 'Latched pump fault did not hold the pump in pumpFAULT');
+    This^.fb_PTM_Ebara_010M.iq_stPTM.xResetSW := FALSE;
+    TEST_FINISHED_NAMED('PTM_Ebara010M_Latched_Fault_Holds');
 END_IF]]></ST>
       </Implementation>
     </Method>

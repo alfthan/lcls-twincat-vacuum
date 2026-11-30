@@ -2,7 +2,10 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_KashiyamaPump_G" Id="{0b0502f2-0c6b-40fa-943b-64b4a6556c70}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Kashiyama pump. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+in the event of errors/ warnings. Provides interlocking interface.
+Revision: 2026-11-30 - the pump alarm/error state is now latched and can only be cleared by the operator
+   acknowledge (pv_xFaultAck, FAULT_ACK PV) from a known-safe state [audit finding 662]
+*)
 FUNCTION_BLOCK FB_KashiyamaPump_G
 VAR_IN_OUT
 
@@ -32,8 +35,21 @@ END_VAR
     <Implementation>
       <ST><![CDATA[q_stPump.q_xRemoteDo := q_stPump.xRemoteSW;
 
-//Only run when commanded to be in remote
-q_stPump.xIlkOK := q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK;
+(* Fault latching *)
+(* The alarm input is a live, fail-safe field signal. Latch it so a transient alarm cannot
+   be lost between scans, and clear the latch only when the operator acknowledges
+   (pv_xFaultAck) from a known-safe state: the alarm has returned OK.
+   The hardware reset switch (RESET_SW) and a dropped run command do not clear it. *)
+IF NOT q_stPump.i_xAlarmOK THEN
+    q_stPump.xErr := TRUE;
+END_IF
+IF q_stPump.xErr AND q_stPump.pv_xFaultAck AND q_stPump.i_xAlarmOK THEN
+    q_stPump.xErr := FALSE;
+END_IF
+q_stPump.pv_xFaultAck := FALSE; //Momentary acknowledge: self-clears every scan
+
+//Only run when commanded to be in remote, no alarm and no latched fault
+q_stPump.xIlkOK := q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK AND NOT q_stPump.xErr;
 
 IF q_stPump.xIlkOK THEN
     q_stPump.q_xRunDO := q_stPump.pv_xRunSW;
@@ -63,9 +79,9 @@ TONtmr (IN := q_stPump.i_xIsRun, PT := T#20S);
 q_stPump.RdyTmr := TO_REAL(TONtmr.PT) - TO_REAL(TONtmr.ET);
 
 (*State evaluation*)
-IF NOT q_stPump.i_xAlarmOK THEN
+IF q_stPump.xErr THEN
     q_stPump.eState := pumpFAULT;
-ELSIF NOT q_stPump.q_xRunDo AND q_stPump.i_xAlarmOK THEN
+ELSIF NOT q_stPump.q_xRunDo THEN
         q_stPump.eState := pumpSTOPPED;
 ELSIF q_stPump.q_xRunDo AND NOT q_stPump.i_xIsRun THEN
         q_stPump.eState := pumpSTARTING;

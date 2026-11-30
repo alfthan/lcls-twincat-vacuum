@@ -21,7 +21,23 @@ STRUCT
     field: ONAM TRUE ;
     io: i;
     '}
-       xError : BOOL;
+       xError : BOOL; //Latched fault summary - set by the controller error or start timeout
+
+    {attribute 'pytmc' := '
+    pv: FAULT_ACK;
+    field: ZNAM FALSE;
+    field: ONAM ACKNOWLEDGE;
+    io: io;
+    '}
+       pv_xFaultAck : BOOL; //Momentary operator fault acknowledge - clears xFaultLatched from a safe state
+
+    {attribute 'pytmc' := '
+    pv: FAULT_LATCHED;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    io: i;
+    '}
+       xFaultLatched : BOOL; //Latched fault - set by the controller error or start timeout, cleared only by pv_xFaultAck
 
     {attribute 'pytmc' := '
     pv: AT_VAC_SP;

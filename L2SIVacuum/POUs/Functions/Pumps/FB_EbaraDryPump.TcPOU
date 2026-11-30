@@ -2,7 +2,10 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_EbaraDryPump" Id="{fa5a85fd-eab5-4a2b-a440-c1a901955592}" SpecialFunc="None">
     <Declaration><![CDATA[(*This function block does basic controls for the Ebara EV-S Dry pump. Starts booster pump when appropriate. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+in the event of errors/ warnings. Provides interlocking interface.
+Revision: 2026-11-30 - the pump alarm/error state is now latched and can only be cleared by the operator
+   acknowledge (pv_xFaultAck, FAULT_ACK PV) from a known-safe state [audit finding 979]
+*)
 FUNCTION_BLOCK FB_EbaraDryPump EXTENDS FB_Pump
 VAR_INPUT
     i_stBPGauge	:	ST_VG; //booster pump interlock gauge
@@ -58,6 +61,19 @@ sure the pump was exposed to the full system load before starting the booster.
 ACT_IO();
 stPump.xExtIlk := NOT i_xExtIlkOK;
 
+(* Fault latching *)
+(* The alarm input is a live, fail-safe field signal. Latch it into the error summary so a
+   transient alarm cannot be lost between scans, and clear it only when the operator
+   acknowledges (pv_xFaultAck) from a known-safe state: the alarm has returned OK.
+   The hardware reset/stop commands do not clear the latch. *)
+IF stPump.i_xAlarm THEN
+    stPump.xErr := TRUE;
+END_IF
+IF stPump.xErr AND stPump.pv_xFaultAck AND NOT stPump.i_xAlarm THEN
+    stPump.xErr := FALSE;
+END_IF
+stPump.pv_xFaultAck := FALSE; //Momentary acknowledge: self-clears every scan
+
 //Interlock and error/warning
 stPump.xIlkOK :=  NOT stPump.xExtIlk AND NOT (stpump.xErr);// OR stpump.xWrn);
 
@@ -74,9 +90,9 @@ stpump.tonBP(IN:=stpump.xBPIlk);
 stpump.q_xBPStart := stpump.tonBP.Q;
 
 (*State evaluation*)
-IF stPump.i_xAlarm THEN
+IF stPump.xErr THEN
     stpump.eState := pumpFAULT;
-ELSIF NOT stpump.q_xMPStart AND stPump.i_xAlarm THEN
+ELSIF NOT stpump.q_xMPStart THEN
         stpump.eState := pumpSTOPPED;
 ELSIF stpump.q_xMPStart AND NOT stPump.i_xMPStatus THEN
         stpump.eState := pumpSTARTING;
@@ -107,7 +123,7 @@ stPump.i_xWarning:= NOT i_xWarning;
 // These are normally closed inputs
 stPump.xWrn := NOT i_xWarning;
 stPump.i_xAlarm:=	NOT(i_xAlarmOK);
-StPump.xErr := NOT(i_xAlarmOK);
+//stPump.xErr is the latched error summary - see "Fault latching" in the body
 stPump.i_xRemote:= i_xRemote;]]></ST>
       </Implementation>
     </Action>
