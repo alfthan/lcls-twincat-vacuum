@@ -50,7 +50,10 @@ ELSE
                 VG.eState := ValidHi;
 END_IF
 
-// Legacy Press OK boolean eval
+// Legacy Press OK boolean eval: press-OK for every state whose ordinal is at or
+// above gc_GaugeValidState. This FB only produces GaugeDisconnected (1),
+// PressInvalid (3), Valid (5), ValidHi (6) and ValidLo (7), so the comparison is
+// equivalent to testing the Valid states; see the contract in GVLs/Constants.TcGVL.
 VG.xPRESS_OK := VG.eState >= gc_GaugeValidState;
 
 (*IO Soft Mapping*)

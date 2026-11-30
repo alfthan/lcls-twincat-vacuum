@@ -1,7 +1,51 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <GVL Name="Constants" Id="{352ad9bf-a34d-4366-bd0d-dad0c46d83d9}">
-    <Declaration><![CDATA[VAR_GLOBAL CONSTANT
+    <Declaration><![CDATA[(*
+    Constants - constants shared by the LCLS_Vacuum library.
+
+    gc_iSizeOfGGOArray (INT := 50)
+        Array-size cap. No POU in this library uses it; a PLC declares its own
+        Global_Variables.g_iSizeOfGGOArray with the same value, and that is the
+        symbol the library re-exports. Keep the two in step if either is ever
+        used to size an array, and bounds-check any index or count derived from
+        an external request against such a cap before indexing.
+
+    gc_GaugeValidState (INT := 4)
+        Press-OK threshold for E_PressureState
+        (DUTs/Gauges/E_PressureState.TcDUT).
+
+        Contract: a consumer decides press-OK by comparing the state's ordinal
+        as an integer - it never names the states:
+            xPRESS_OK := eState >= gc_GaugeValidState;
+        Users today: FB_PressureState (Deprecated/Gauges) and FB_MKS722.
+
+        E_PressureState has the fixed ordinals
+            Off=0, GaugeDisconnected=1, OoR=2, PressInvalid=3,
+            Starting=4, Valid=5, ValidHi=6, ValidLo=7.
+        With the value 4 the press-OK states are therefore Starting, Valid,
+        ValidHi and ValidLo, and the non-press-OK states are Off,
+        GaugeDisconnected, OoR and PressInvalid. Starting means an ion gauge with
+        high voltage enabled whose warm-up timer has not expired yet, so a
+        warming-up ion gauge already reports press-OK. That is the behaviour the
+        xPRESS_OK consumers above were built and commissioned against, and it is
+        the contract recorded here.
+
+        Required invariant: the value is the ordinal of the lowest
+        E_PressureState member that counts as press-OK (4 today, the ordinal of
+        Starting), so the enum's order carries meaning even though the member
+        names do not. Whenever E_PressureState changes - a member added,
+        re-ordered, or given a different value - re-derive this number from the
+        new ordinals; do not assume 4 still means the same state.
+
+        Making only Valid, ValidHi and ValidLo press-OK means setting this to 5
+        (the ordinal of E_PressureState.Valid). That changes xPRESS_OK for the
+        consumers above and so changes gauge selection, gauge protection and the
+        interlock paths that read ST_VG.xPRESS_OK: do it as a reviewed change
+        with those paths re-checked, not as an edit here. New code should compare
+        against E_PressureState.Valid directly instead of using this threshold.
+*)
+VAR_GLOBAL CONSTANT
     gc_iSizeOfGGOArray : INT := 50;
     gc_GaugeValidState :	INT := 4;
 END_VAR

@@ -3,19 +3,24 @@
   <DUT Name="E_PressureState" Id="{c25a9601-e125-4f1e-8734-ed2a641d27b1}">
     <Declaration><![CDATA[TYPE E_PressureState :
 (
-    // Invalid states
-    Off,//	 //gc_GaugeValidState - 1,
-    GaugeDisconnected, //gc_GaugeValidState -2,
-    OoR, //gc_GaugeValidState -6,
-    // Ion gauges
-    PressInvalid, //gc_GaugeValidState - 3,
-    Starting, //gc_GaugeValidState - 4
+    // Pressure state of a vacuum gauge, reported in ST_VG.eState. The ordinal of
+    // each member is fixed and the ORDER IS SIGNIFICANT: consumers compare the
+    // ordinal as an integer against Constants.gc_GaugeValidState (ordinal >=
+    // value is press-OK) instead of naming states. GVLs/Constants.TcGVL
+    // documents that contract, the current value and the invariant between the
+    // two declarations.
 
-    //Valid States (Positive)
-    Valid, // gc_GaugeValidState set in "Global Variable Folder: Constants"
-    ValidHi, //gc_GaugeValidState + 1,
-    ValidLo //gc_GaugeValidState + 2,
+    // Not press-OK - ordinals 0..3 lie below gc_GaugeValidState (= 4)
+    Off := 0,               // Gauge off, high voltage disabled; not press-OK
+    GaugeDisconnected := 1, // Raw voltage below the minimum: gauge unplugged
+    OoR := 2,               // Reading outside the configured pressure window
+    PressInvalid := 3,      // Raw voltage above the maximum, or unknown gauge type
 
+    // Press-OK - ordinals 4..7 lie at or above gc_GaugeValidState (= 4)
+    Starting := 4,          // Ion gauge HV on, warm-up timer still running
+    Valid := 5,             // Reading inside the configured pressure window
+    ValidHi := 6,           // Reading above the maximum
+    ValidLo := 7            // Reading below the minimum
 ) INT;
 END_TYPE
 ]]></Declaration>
