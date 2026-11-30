@@ -3,11 +3,16 @@
   <POU Name="FB_PIP_SIP" Id="{474c5979-cc75-4ff6-9f68-7f6209db67bf}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a SAES SIP controller.
  Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+(* History:
+ 2026-11-30 - Automatic HV enable is now safe by default: Auto_On (stPump.xAutoOn)
+              defaults to FALSE and an automatic enable is only honoured after
+              the interlock permit has held for tAutoOnQual (audit finding #1471). *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_SIP Extends FB_Pump
 VAR_INPUT
     i_stGauge	:	ST_VG; //Ion or Pirani gauge for pump interlock
     i_xOverrideMode : BOOL; (*To be linked to global override bit. This Overrides Vacuum interlock logic*)
+    tAutoOnQual : TIME := T#10S; (*Qualification time the interlock permit must be continuously valid before an automatic HV enable (stPump.xAutoOn) is honoured*)
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := '
@@ -34,6 +39,10 @@ tOverrideActivated : R_TRIG;
 
 tPumpStartTimeout : TON := (PT:=T#10s); // Timeout pump start if pressure < 1E-11 for more than 10s.
 MinPressure : REAL:= 1E-11; // Minimum readback pressure, pump must register pressure above this to be considered running
+
+//Auto enable qualification
+    tonAutoOnQual	:	TON;	// Qualifies the automatic HV enable request against the interlock permit
+    xAutoOnQualified	:	BOOL;	// TRUE when an automatic HV enable has been qualified
 
 //Overrides
     tonOvrd	:	TON;
@@ -64,11 +73,17 @@ END_IF
 (* Interlock *)
 //stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
 
-(* Enable HV *)
+(* Qualify the automatic HV enable. Auto_On defaults to FALSE, and even when it is
+set the permit must have been continuously valid for tAutoOnQual before HV may be
+enabled automatically. A first scan, a stale/restored value or a pressure reading
+that only briefly looks good therefore cannot energise the High Voltage on its own. *)
+tonAutoOnQual(IN:= stPump.xAutoOn AND i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP), PT:= tAutoOnQual);
+xAutoOnQualified := tonAutoOnQual.Q;
+
+(* Enable HV. The output is only ever the combination of explicit requests:
+operator HV switch, a qualified automatic enable, or a qualified override. *)
 IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
-    IF (stPump.xAutoOn) AND NOT (stPump.q_xHVEna_DO) THEN  stPump.q_xHVEna_DO := TRUE;
-    ELSE stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
-    END_IF
+    stPump.q_xHVEna_DO := stPump.xHVEna_SW OR xAutoOnQualified OR ((tonOvrd.Q AND i_xOverrideMode));
     stPump.xILKOk:= TRUE;
 ELSIF stPump.q_xHVEna_DO (*AND timer.Q*) THEN
     IF q_IG.rPRESS > (stPump.rHVEna_SP + stPump.rHYS_PR) THEN // Ion pumps when running switches off based on their own pressure readings
@@ -261,7 +276,10 @@ VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[this^.stPump.xAutoOn:= TRUE; // Pump is set to auto start when the pressure is low enough]]></ST>
+        <ST><![CDATA[(* Explicit request to auto start the pump: HV is enabled once the interlock
+permit has been continuously valid for tAutoOnQual, and dropped again when the
+permit is lost. *)
+this^.stPump.xAutoOn:= TRUE;]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Run" Id="{e7fa16e5-3620-4208-a615-d5e6cc059d7b}">

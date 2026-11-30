@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_Test" Id="{42dd426b-50a4-45ca-8318-c8dc4e1a6ced}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PIP_Test EXTENDS TcUnit.FB_TestSuite
@@ -9,12 +9,14 @@ END_VAR
 VAR
     PG : ST_VG;
     fb_PIP_GAMMA: FB_PIP_GAMMA;
+    fb_PIP_SIP: FB_PIP_SIP;
 END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[M_INIT();
 M_Interlock();
 M_AutoStart();
+M_SafeEnable();
 ]]></ST>
     </Implementation>
     <Method Name="M_AutoStart" Id="{0ca3d011-0de6-403f-8b45-be3c55d89c4f}">
@@ -31,6 +33,47 @@ AssertTrue(This^.fb_PIP_GAMMA.stPump.q_xHVEna_DO, 'PIP HVEna_DO set to false');
 TEST_FINISHED_NAMED('PIP_Auto_Restart');
 
 ]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_SafeEnable" Id="{5c1c3f2b-9b64-4a2e-8f3a-2b1d0e7a4c60}">
+      <Declaration><![CDATA[(* Covers the safe-by-default HV enable of the SIP ion pump:
+- Auto_On (stPump.xAutoOn) must default to FALSE, so a healthy interlock permit on
+  its own must never energise the HV output (audit finding #1471).
+- An automatic enable is qualified: the permit must hold for tAutoOnQual before HV
+  is applied, so a first scan or a briefly good reading cannot start the pump.
+- An explicit operator request (M_Run) still enables and drops HV immediately.) *)
+METHOD M_SafeEnable
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[This^.PG.rPRESS := 1E-9; // Interlock permit satisfied
+This^.PG.xPRESS_OK := TRUE;
+
+TEST('PIP_AutoOn_DefaultsFalse');
+This^.fb_PIP_SIP(i_stGauge:=PG, stPump=>, q_IG=>);
+AssertFalse(This^.fb_PIP_SIP.stPump.xAutoOn, 'PIP Auto_On defaults to TRUE');
+AssertFalse(This^.fb_PIP_SIP.stPump.q_xHVEna_DO, 'PIP HVEna_DO enabled without an explicit request');
+TEST_FINISHED_NAMED('PIP_AutoOn_DefaultsFalse');
+
+TEST('PIP_Explicit_Enable');
+This^.fb_PIP_SIP.M_Run(TRUE);
+This^.fb_PIP_SIP(i_stGauge:=PG, stPump=>, q_IG=>);
+AssertTrue(This^.fb_PIP_SIP.stPump.q_xHVEna_DO, 'PIP HVEna_DO not enabled by an explicit run request');
+TEST_FINISHED_NAMED('PIP_Explicit_Enable');
+
+TEST('PIP_Explicit_Disable');
+This^.fb_PIP_SIP.M_Run(FALSE);
+This^.fb_PIP_SIP(i_stGauge:=PG, stPump=>, q_IG=>);
+AssertFalse(This^.fb_PIP_SIP.stPump.q_xHVEna_DO, 'PIP HVEna_DO still enabled after the run request was cleared');
+TEST_FINISHED_NAMED('PIP_Explicit_Disable');
+
+TEST('PIP_AutoOn_RequiresQualification');
+This^.fb_PIP_SIP.tAutoOnQual := T#5S;
+This^.fb_PIP_SIP.M_AutoOn(); // Explicit Auto_On request, as written through EPICS or by the user program
+This^.fb_PIP_SIP(i_stGauge:=PG, stPump=>, q_IG=>);
+AssertFalse(This^.fb_PIP_SIP.stPump.q_xHVEna_DO, 'PIP HVEna_DO enabled before the qualification time elapsed');
+TEST_FINISHED_NAMED('PIP_AutoOn_RequiresQualification');]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Check_State" Id="{21ab9721-0775-4531-aff3-4856a6f576b5}">

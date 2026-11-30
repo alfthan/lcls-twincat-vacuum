@@ -56,7 +56,12 @@ STRUCT
     field: ONAM TRUE;
     io:io;
     '}
-    xAutoOn : BOOL:=TRUE;
+    /// Auto start request for this pump. Defaults to FALSE so the pump never
+    /// enables High Voltage on its own; set TRUE explicitly from EPICS
+    /// (pv: Auto_On) or through M_AutoOn(). The enable is then qualified:
+    /// HV is only applied once the interlock permit has been continuously
+    /// valid for tAutoOnQual.
+    xAutoOn : BOOL := FALSE;
 
     {attribute 'pytmc' := '
     pv: AutoOn_timer;
