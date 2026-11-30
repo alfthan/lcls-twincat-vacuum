@@ -1,7 +1,19 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PfeifferTransaction" Id="{c8e24379-37d7-4891-a7fb-678229f3d3cc}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_PfeifferTransaction
+    <Declaration><![CDATA[(* This function block performs serial transactions with a Pfeiffer RC400 Pump controller.
+
+    Usage: one instance per controller, called every scan with the EL6002 com
+    buffers; pulse i_xExecute to send one request and read one reply.
+
+    Objectives: run the request/reply exchange as an explicit step state machine and
+    report every meaningful step transition and every fault through the project's
+    shared logger (FB_LogMessage) as a structured event. The q_* outputs are kept
+    unchanged for callers.
+
+    History: 2026-11-30 - added shared logger events for step transitions and faults.
+*)
+FUNCTION_BLOCK FB_PfeifferTransaction
 VAR_INPUT
     /// rising edge execute
     i_xExecute: BOOL;
@@ -49,6 +61,13 @@ VAR
     sRXCheckSum: STRING;
     sRXAddress: STRING;
     sRXParmNum: STRING;
+
+    (* Diagnostics: shared logger, structured event payload and state tracking *)
+    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.VACUUM); // Project logger
+    fbJson : FB_JsonSaxWriter; // Builds the JSON payload of each event
+    iPrevStep : INT; // Last logged step, drives the transition events
+    sLogMsg : STRING; // Message text of the event being emitted
+    eLogSevr : TcEventSeverity; // Severity of the event being emitted
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -165,7 +184,60 @@ CASE iStep OF
 
 
 
-END_CASE]]></ST>
+END_CASE
+
+(*Diagnostics: emit a structured event on every logged state transition*)
+IF iStep <> iPrevStep THEN
+    a_LogState();
+    iPrevStep := iStep;
+END_IF]]></ST>
     </Implementation>
+    <Action Name="a_LogState" Id="{b78a616e-51e6-4ece-8400-6f2642e651aa}">
+      <Implementation>
+        <ST><![CDATA[(* Emit a structured state transition or fault event through the shared logger.
+
+   Reported transitions: the command being accepted (step 10), the transaction
+   completing (step 100) and the transaction failing (step 9000). The intermediate
+   send and receive steps are silent so a poll cycle does not flood the log. The
+   fault is logged on the transition to step 9000, where q_sResult and q_xTimeout
+   already carry the reason; those q_* outputs keep their existing meaning. *)
+CASE iStep OF
+    10:
+        sLogMsg := 'Pfeiffer serial transaction started.';
+        eLogSevr := TcEventSeverity.Info;
+    100:
+        sLogMsg := 'Pfeiffer serial transaction completed.';
+        eLogSevr := TcEventSeverity.Info;
+    9000:
+        sLogMsg := CONCAT('Pfeiffer serial transaction failed: ', q_sResult);
+        eLogSevr := TcEventSeverity.Error;
+ELSE
+    sLogMsg := ''; //not a logged transition
+END_CASE
+
+IF sLogMsg <> '' THEN
+    fbJson.StartObject();
+    fbJson.AddKey('schema');
+    fbJson.AddString('FB_PfeifferTransaction.iStep');
+    fbJson.AddKey('device');
+    fbJson.AddString('FB_PfeifferTransaction');
+    fbJson.AddKey('previous_step');
+    fbJson.AddDint(iPrevStep);
+    fbJson.AddKey('step');
+    fbJson.AddDint(iStep);
+    fbJson.AddKey('address');
+    fbJson.AddDint(i_iAddress);
+    fbJson.AddKey('parameter');
+    fbJson.AddDint(i_iParameterNum);
+    fbJson.AddKey('timeout');
+    fbJson.AddBool(q_xTimeout);
+    fbJson.AddKey('result');
+    fbJson.AddString(q_sResult);
+    fbJson.CopyDocument(fbLogger.sJson, SIZEOF(fbLogger.sJson));
+    fbLogger(sMsg:=sLogMsg, eSevr:=eLogSevr);
+    fbJson.ResetDocument();
+END_IF]]></ST>
+      </Implementation>
+    </Action>
   </POU>
 </TcPlcObject>

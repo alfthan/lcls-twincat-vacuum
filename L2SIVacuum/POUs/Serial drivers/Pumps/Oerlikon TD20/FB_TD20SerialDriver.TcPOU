@@ -1,7 +1,19 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TD20SerialDriver" Id="{e14944e4-ef76-401c-8991-59b8069ac68e}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_TD20SerialDriver
+    <Declaration><![CDATA[(* This function block performs serial transactions with a Oerlikon TD20 pump controller.
+
+    Usage: one instance per TD20 controller, called every scan with the EL6002 com
+    buffers; pulse i_xExecute to read the controller status block.
+
+    Objectives: run the parameter read sequence as an explicit step state machine
+    and report every meaningful step transition and every transaction/driver fault
+    through the project's shared logger (FB_LogMessage) as a structured event. The
+    q_* outputs are kept unchanged for callers.
+
+    History: 2026-11-30 - added shared logger events for step transitions and faults.
+*)
+FUNCTION_BLOCK FB_TD20SerialDriver
 VAR_INPUT
     /// rising edge execute
     i_xExecute: BOOL;
@@ -34,6 +46,13 @@ VAR
     sTransactionErrMesg : STRING := 'In step %d fbTD20Transaction failed with message: %s';
     sDriverErrMesg		: STRING := 'In step %d FB_TD20SerialDriver failed with unexpected PKE reply: %X';
     i		: INT := 1;
+
+    (* Diagnostics: shared logger, structured event payload and state tracking *)
+    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.VACUUM); // Project logger
+    fbJson : FB_JsonSaxWriter; // Builds the JSON payload of each event
+    iPrevStep : INT; // Last logged step, drives the transition events
+    sLogMsg : STRING; // Message text of the event being emitted
+    eLogSevr : TcEventSeverity; // Severity of the event being emitted
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -173,6 +192,12 @@ CASE iStep OF
 
 END_CASE
 
+(*Diagnostics: emit a structured event on every logged state transition*)
+IF iStep <> iPrevStep THEN
+    a_LogState();
+    iPrevStep := iStep;
+END_IF
+
 fbTD20Transaction(
     i_wControlWord:= i_wControlWord,
     i_tTimeOut:= i_tTimeOut,
@@ -214,7 +239,11 @@ q_stStatus.wErrorCode_P171 := 0;]]></ST>
     arg2:=F_WORD(fbTD20Transaction.q_wPKE),
     sOut => q_sResult);
 
-a_ClearStatus();]]></ST>
+a_ClearStatus();
+
+(*Report the fault through the shared logger*)
+sLogMsg := CONCAT('TD20 serial driver failed in step ', INT_TO_STRING(iStep));
+a_LogFault();]]></ST>
       </Implementation>
     </Action>
     <Action Name="a_TransactionErrorMesg" Id="{85c3159b-2c46-4fb3-ba2f-294d3e451c23}">
@@ -225,7 +254,71 @@ a_ClearStatus();]]></ST>
     sOut => q_sResult);
 
 a_ClearStatus();
-q_xTimeout := fbTD20Transaction.q_xTimeout;]]></ST>
+q_xTimeout := fbTD20Transaction.q_xTimeout;
+
+(*Report the fault through the shared logger*)
+sLogMsg := CONCAT('TD20 serial transaction failed in step ', INT_TO_STRING(iStep));
+a_LogFault();]]></ST>
+      </Implementation>
+    </Action>
+    <Action Name="a_LogState" Id="{71aa164f-7700-4cd2-a2f3-da9e61dabfdc}">
+      <Implementation>
+        <ST><![CDATA[(* Emit a structured state transition event through the shared logger.
+
+   Only the meaningful transitions are reported: the command being accepted (step
+   10) and the transaction completing (step 8000). The intermediate parameter
+   polling steps and the idle step are silent so a poll cycle does not flood the
+   log; faults are reported by a_LogFault where they occur. *)
+CASE iStep OF
+    10:
+        sLogMsg := 'TD20 serial transaction started.';
+        eLogSevr := TcEventSeverity.Info;
+    8000:
+        sLogMsg := 'TD20 serial transaction completed.';
+        eLogSevr := TcEventSeverity.Info;
+ELSE
+    sLogMsg := ''; //not a logged transition
+END_CASE
+
+IF sLogMsg <> '' THEN
+    fbJson.StartObject();
+    fbJson.AddKey('schema');
+    fbJson.AddString('FB_TD20SerialDriver.iStep');
+    fbJson.AddKey('device');
+    fbJson.AddString('FB_TD20SerialDriver');
+    fbJson.AddKey('previous_step');
+    fbJson.AddDint(iPrevStep);
+    fbJson.AddKey('step');
+    fbJson.AddDint(iStep);
+    fbJson.CopyDocument(fbLogger.sJson, SIZEOF(fbLogger.sJson));
+    fbLogger(sMsg:=sLogMsg, eSevr:=eLogSevr);
+    fbJson.ResetDocument();
+END_IF]]></ST>
+      </Implementation>
+    </Action>
+    <Action Name="a_LogFault" Id="{99059d16-740d-4de2-b94b-3357e56a8db9}">
+      <Implementation>
+        <ST><![CDATA[(* Emit a structured fault event through the shared logger.
+
+   Called from the error helpers with sLogMsg already filled in, while iStep still
+   holds the step that failed so the event names the failing step. q_sResult and
+   q_xTimeout keep their existing meaning for callers. *)
+fbJson.StartObject();
+fbJson.AddKey('schema');
+fbJson.AddString('FB_TD20SerialDriver.q_xError');
+fbJson.AddKey('device');
+fbJson.AddString('FB_TD20SerialDriver');
+fbJson.AddKey('failed_step');
+fbJson.AddDint(iStep);
+fbJson.AddKey('timeout');
+fbJson.AddBool(q_xTimeout);
+fbJson.AddKey('pke_reply');
+fbJson.AddUdint(fbTD20Transaction.q_wPKE);
+fbJson.AddKey('result');
+fbJson.AddString(q_sResult);
+fbJson.CopyDocument(fbLogger.sJson, SIZEOF(fbLogger.sJson));
+fbLogger(sMsg:=sLogMsg, eSevr:=TcEventSeverity.Error);
+fbJson.ResetDocument();]]></ST>
       </Implementation>
     </Action>
   </POU>
