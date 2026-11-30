@@ -31,6 +31,15 @@ END_VAR
         <ST><![CDATA[
 TEST('MKS275_Check_Range');
 Case cycle of
+    1:
+    TEST('MKS317_PersistentRestore');
+    This^.fb_MKS317.rVAC_SP := 0.02;
+    This^.fb_MKS317.bRestorePersistentData := TRUE;
+
+    3:
+    AssertEquals_REAL(0.02, This^.fb_MKS317.PG.rVAC_SP, 0.0001, 'MKS317 PG.rVAC_SP was not restored from the persistent store');
+    TEST_FINISHED_NAMED('MKS317_PersistentRestore');
+
     4:
     This^.i_iPRESS_R := V_TO_INT(3.674);
     Expected :=5 ;

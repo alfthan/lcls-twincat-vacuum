@@ -19,6 +19,8 @@ VAR_OUTPUT
 END_VAR
 VAR
     rV	:	REAL;
+    bPersistDirty : BOOL; // TRUE while a tunable differs from the value last written to the persistent store
+    tonPersistWrite : TON; // Throttle timer that gates writes to the persistent store
 
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
@@ -27,6 +29,7 @@ END_VAR
 VAR CONSTANT
     rMinPressure: REAL := 1E-4;
     rDefaultVAC_SP: REAL :=5E-2; // Default 50 mT
+    tPersistWriteInterval : TIME := T#10S; // Throttle: minimum interval between writes to the persistent store
     rDisconnectedBoundary	:	REAL := 0.10;
     rValidLoBoundary	:	REAL := 0.22;
     rValidBoundaryMin	:	REAL := 0.6;
@@ -117,9 +120,12 @@ IF (PG.xLog) THEN
     </Action>
     <Action Name="ACT_Persistent" Id="{384f9bab-d860-46a4-9e13-39222b05f975}">
       <Implementation>
-        <ST><![CDATA[(*On first PLC pass, load the persistent value into the structrue variable*)
+        <ST><![CDATA[(*On first PLC pass, load the persistent values into the structure variables*)
 IF (SUPER^.bRestorePersistentData) THEN
     SUPER^.bRestorePersistentData	:= FALSE;
+    IF (rVAC_SP <> 0) THEN
+        PG.rVAC_SP := rVAC_SP;
+    END_IF;
     IF (rPRO_SP <> 0) THEN
         PG.rPRO_SP := rPRO_SP;
     END_IF;
@@ -127,6 +133,17 @@ END_IF
 (*Check if a new value has been written in the structure variable copy it to the persistent variable*)
 IF NOT (PG.rVAC_SP = rVAC_SP) THEN
     rVAC_SP:= PG.rVAC_SP;
+    bPersistDirty := TRUE;
+END_IF;
+IF NOT (PG.rPRO_SP = rPRO_SP) THEN
+    rPRO_SP:= PG.rPRO_SP;
+    bPersistDirty := TRUE;
+END_IF;
+(*Write the persistent store only when a change is pending and the throttle interval has elapsed*)
+tonPersistWrite(IN:= bPersistDirty, PT:= tPersistWriteInterval);
+IF tonPersistWrite.Q THEN
+    bPersistDirty := FALSE;
+    fbWritePersistentData(NETID:='', PORT:=851, START:=TRUE, TMOUT:=T#1s);
 END_IF;
 ]]></ST>
       </Implementation>
