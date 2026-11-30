@@ -1,0 +1,63 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_TurbVentvalve_NO_ILK" Id="{6d966df3-3dee-4579-9dd9-9bdff7bf9359}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_TurbVentvalve_NO_ILK - venting permit for the Agilent turbo vent valve.
+
+    PURPOSE
+        Single-purpose site interlock function of the normally open Agilent
+        turbo vent valve FB_TurbVentvalve_NO. Returns TRUE only while the turbo
+        pump has been off long enough that venting it cannot damage the rotor,
+        and FALSE otherwise. It is the one place the turbo side of the vent
+        valve interlock is evaluated: the reusable valve block only holds a
+        permit input and no longer reads the pump status itself.
+
+    USAGE
+        A function keeps no state, so the spin-down dwell is timed by the caller
+        with a TON whose PT is the GVL constant gc_tTurbVentSpinDownTime:
+
+            tonVentDwell(IN := NOT (stPTM.i_xR1 OR stPTM.i_xSTART),
+                         PT := gc_tTurbVentSpinDownTime);
+
+            VentValve(i_xExtILK_OK := F_TurbVentvalve_NO_ILK(
+                                          i_stPTM := stPTM,
+                                          i_xPTMOffDwellElapsed := tonVentDwell.Q),
+                      q_stValve => stVentValve);
+
+        stPTM is the ST_AgilentPTM published by FB_PTM_Agilent for the turbo pump
+        this valve vents.
+
+    OBJECTIVES
+        - Externalise the interlock: FB_TurbVentvalve_NO only holds the permit
+          input and no longer reads i_stPTM to compute the interlock itself.
+        - Fail safe: the permit stays FALSE while the pump runs or ramps and only
+          becomes TRUE once the caller's dwell has elapsed with the pump off, so
+          a missing or early dwell leaves the valve closed instead of venting.
+        - Same condition the removed FB_TurbVentvalve_NO networks evaluated: the
+          vent valve is held closed while the turbo is at speed (R1) or ramping
+          (START) and for two minutes after it stops, because the rotor is still
+          spinning down.
+
+    HISTORY
+        2026-11-30 / Scirix Agent
+            Created for audit finding #705 (task #679): FB_TurbVentvalve_NO
+            computed the valve interlock internally from i_stPTM and had no
+            external interlock-permit input or dedicated ILK function.
+*)
+FUNCTION F_TurbVentvalve_NO_ILK : BOOL
+VAR_INPUT
+    i_stPTM               : ST_AgilentPTM; // Status of the Agilent turbo pump this valve vents
+    i_xPTMOffDwellElapsed : BOOL;          // TRUE once the pump has been off for gc_tTurbVentSpinDownTime, from the caller's dwell timer
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Venting is permitted only while the turbo pump is neither at speed nor
+ramping, and only after the caller's spin-down dwell has elapsed. *)
+F_TurbVentvalve_NO_ILK := NOT (i_stPTM.i_xR1 OR i_stPTM.i_xSTART)
+                          AND i_xPTMOffDwellElapsed;
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

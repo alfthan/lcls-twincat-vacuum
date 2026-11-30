@@ -4,6 +4,8 @@
     <Declaration><![CDATA[VAR_GLOBAL CONSTANT
     gc_iSizeOfGGOArray : INT := 50;
     gc_GaugeValidState :	INT := 4;
+    (* Time the turbo pump must have been off before its vent valve may open again *)
+    gc_tTurbVentSpinDownTime :	TIME := T#120S;
 END_VAR
 ]]></Declaration>
   </GVL>
