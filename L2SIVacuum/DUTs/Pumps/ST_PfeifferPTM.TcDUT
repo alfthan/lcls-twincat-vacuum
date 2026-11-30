@@ -80,6 +80,14 @@ More?
     q_bSetSpd	:	BOOL;
 
 //Controls
+    {attribute 'pytmc' := '
+    pv: POWER_SP;
+    io: io;
+    field: EGU "%"
+    field: HOPR 100
+    field: LOPR 0
+    field: DESC power consumption setting in %
+    '}
     q_uiPowerPct : UINT := 100; //Should normally be 100
 
 END_STRUCT
