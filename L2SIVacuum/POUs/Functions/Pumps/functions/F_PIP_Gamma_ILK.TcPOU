@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_PIP_Gamma_ILK" Id="{13ef8f9c-081c-4ac7-b7fc-a286d747e35b}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    Purpose:
+        Evaluate the site interlock of the Gamma QPCe ion pump (FB_PIP_Gamma). The reusable pump
+        block FB_PIP_Gamma no longer embeds this condition: it consumes the result through its
+        i_xILKPermit input, which gates stPump.xILKOk and the high voltage output.
+
+    Usage:
+        fbPIP.i_xILKPermit := F_PIP_Gamma_ILK(i_stGauge   := stInterlockGauge,
+                                            i_rSetpoint := fbPIP.stPump.rHVEna_SP);
+        fbPIP(i_stGauge := stInterlockGauge, stPump => stPump, q_IG => stIG);
+
+    Objectives:
+        - Return TRUE only when the interlock gauge reading is valid (ST_VG.xPRESS_OK) and its
+          pressure is at or below the HV enable setpoint (ST_PIP.rHVEna_SP, Torr).
+        - Keep the site-specific interlock condition out of the reusable pump block so the interlock
+          policy can be centralized, reviewed and varied without editing the device block
+          (conv_0121ae615346).
+        - Be reviewable and testable in isolation; see FB_PIP_Test for the exercised cases.
+
+    History:
+        2026-11-30  Scirix agent (task #584)  Extracted from FB_PIP_Gamma, finding #1509.
+*)
+
+FUNCTION F_PIP_Gamma_ILK : BOOL
+VAR_INPUT
+    i_stGauge : ST_VG; // Interlock gauge (ion or pirani) monitoring the pump inlet
+    i_rSetpoint : REAL; // HV enable pressure setpoint [Torr], taken from ST_PIP.rHVEna_SP
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Permit only for a valid gauge reading at or below the setpoint; an invalid or missing
+   reading denies the permit. *)
+F_PIP_Gamma_ILK := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= i_rSetpoint);]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

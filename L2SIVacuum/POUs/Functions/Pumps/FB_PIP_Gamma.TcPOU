@@ -2,11 +2,14 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_Gamma" Id="{c735b214-fb8d-491c-9d35-e2f8609cfbf0}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a Gamma QPCe controller.
- Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+ Provides interlocking interface. The site interlock condition (interlock gauge pressure against the
+ HV enable setpoint) is not evaluated here: the caller evaluates F_PIP_Gamma_ILK and wires the result
+ into i_xILKPermit, which is the only source of stPump.xILKOk and of the HV enable. *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_Gamma Extends FB_Pump
 VAR_INPUT
-    i_stGauge	:	ST_VG; //Ion or Pirani gauge for pump interlock
+    i_stGauge	:	ST_VG; //Ion or Pirani gauge for pump interlock (reported as the ILK device name; the pressure condition is evaluated in F_PIP_Gamma_ILK)
+    i_xILKPermit : BOOL := FALSE; //Interlock permit from F_PIP_Gamma_ILK; the only condition that permits enabling the HV output
     i_xOverrideMode : BOOL; (*To be linked to global override bit. This Overrides Vacuum interlock logic*)
     tRecoverDelay:TIME:=T#900S; (*Delay Time after the first cycle to start the device. Default is 900S*)
 END_VAR
@@ -60,7 +63,9 @@ END_VAR
 
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* Does Gamma Ion pump HV interlock. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+      <ST><![CDATA[(* Does Gamma Ion pump HV control. The interlock condition (interlock gauge pressure below the HV enable
+   setpoint) is evaluated by the caller in F_PIP_Gamma_ILK and supplied through i_xILKPermit; this block
+   only honours the permit it is given. *)
 
 (*Ensures the set point is not higher than 1.0E-4*)
 IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
@@ -68,17 +73,18 @@ IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
 END_IF
 
 (* Interlock *)
-//stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
+(* Site interlock policy (conv_0121ae615346): the comparison of the interlock gauge pressure against
+   stPump.rHVEna_SP lives in F_PIP_Gamma_ILK and reaches this block through i_xILKPermit. No
+   site-specific interlock condition is evaluated here; the block only reports the permit it is given. *)
+stPump.xILKOk := i_xILKPermit;
 
 (* Enable HV *)
-IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
+IF stPump.xILKOk THEN
     stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
-    stPump.xILKOk:= TRUE;
 ELSIF stPump.q_xHVEna_DO (*AND timer.Q*) THEN
     IF q_IG.rPRESS > (stPump.rHVEna_SP + stPump.rHYS_PR) THEN // Ion pumps when running switches off based on their own pressure readings
         stPump.q_xHVEna_DO := FALSE;
         stPump.xHVEna_SW := FALSE;
-        stPump.xILKOk := FALSE;
     ELSE
         stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
     END_IF
@@ -87,12 +93,9 @@ ELSIF (tonOvrd.Q AND i_xOverrideMode) THEN
 ELSE
     stPump.q_xHVEna_DO  := FALSE;
     stPump.xHVEna_SW := FALSE;
-    stPump.xILKOk := FALSE;
 END_IF
 
 
-//stPump.q_xHVEna_DO := stPump.xHVEna_SW AND stPump.xHV_ExtIlk;
-//stPump.xHVEna_SW := stPump.q_xHVEna_DO;
 
 timer(IN:= NOT stPump.q_xHVEna_DO, PT:= T#1s);
 
