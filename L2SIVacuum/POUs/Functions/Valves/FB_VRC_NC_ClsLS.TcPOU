@@ -28,6 +28,9 @@ VAR
     xFirstPass	:	BOOL;
     fbFSInit		:	R_TRIG;
     tonOvrd	:	TON;
+    tonOvrdDur : TON; // Override duration timer: bounds a granted override to tOvrdDur
+    tOvrdDur : TIME := T#60S; // Maximum time a qualified override stays in force before it self-clears
+    xOvrdGranted : BOOL; // TRUE while a qualified, still-in-time override is in force - a permissive only, never a permit
     tonDelOK : TON;
     rtOK	:	R_TRIG;
     tOvrd	:	TIME := T#10s;
@@ -70,9 +73,15 @@ END_IF
 (*evaluate Valve open external interlock*)
 iq_stValve.xOPN_OK := i_xExtILK_OK;
 iq_stValve.xEXT_OK := i_xExtILK_OK;
-IF NOT iq_stValve.xOPN_OK and NOT tonOvrd.Q THEN
-    iq_stValve.pv_xOPN_SW := FALSE;
+(* An unsatisfied open permit is always reported, whatever the override state: the
+   override only preserves the operator's open request, it never hides a fault or
+   keeps the actuator enabled against the permit.  The request itself is dropped
+   when no qualified override is in force. *)
+IF NOT iq_stValve.xOPN_OK THEN
     iq_stValve.eVGC_State := ERR_ExtFault;
+    IF NOT tonOvrd.Q THEN
+        iq_stValve.pv_xOPN_SW := FALSE;
+    END_IF
 END_IF
 
 IF (iq_stValve.q_xOPN_DO) AND (iq_stValve.xOPN_OK) THEN
@@ -96,11 +105,22 @@ IF rtOK.Q AND iq_stValve.pv_xOvrdOpn THEN
 END_IF
 // Release the Force Open bit when the system override is false
 IF NOT(i_xOverrideMode) THEN  iq_stValve.pv_xOvrdOpn :=FALSE; END_IF
-//Override timer
+//Override qualification timer - the request must be held for tOvrd before it may act
 tonOvrd(IN:=iq_stValve.pv_xOvrdOpn, PT:=tOvrd);
+//Override duration timer - runs from the moment the override is qualified and clears the
+//request unconditionally after tOvrdDur, whether or not the permit recovers
+tonOvrdDur(IN:=tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND iq_stValve.pv_xOvrdOpn THEN
+    iq_stValve.pv_xOvrdOpn := FALSE;
+    fbLogger(sMsg:='Override cleared after its configured duration', eSevr:=TcEventSeverity.Warning);
+END_IF
+xOvrdGranted := tonOvrd.Q AND i_xOverrideMode AND NOT tonOvrdDur.Q;
 
 (* Here's where the valve opens *)
-iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
+(* The override is a permissive in series with the open permit, never a parallel path
+   to the solenoid: a tripped external interlock keeps the valve closed, so an override
+   only affects the vacuum logic above and never EPS, MPS or PMPS. *)
+iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW OR xOvrdGranted) AND iq_stValve.xOPN_OK;
 
 
 ///Check valve moving position timout
@@ -174,7 +194,7 @@ tAction(CLK:= iq_stValve.q_xOPN_DO);
 IF tAction.Q THEN fbLogger(sMsg:='Valve commanded open', eSevr:=TcEventSeverity.Info); END_IF
 
 // Log override mode enabled
-tOverrideActivated(CLK:= (tonOvrd.Q AND i_xOverrideMode));
+tOverrideActivated(CLK:= xOvrdGranted);
 IF tOverrideActivated.Q THEN fbLogger(sMsg:='Valve override mode activated', eSevr:=TcEventSeverity.Warning); END_IF
 ]]></ST>
       </Implementation>

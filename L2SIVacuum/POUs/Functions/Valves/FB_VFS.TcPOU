@@ -35,6 +35,9 @@ VAR
     //fbFSInit		:	R_TRIG;
     rtOPN_SW :	R_TRIG;
 
+    tonOvrdDur : TON; // Override duration timer: bounds a granted override to tOvrdDur
+    tOvrdDur : TIME := T#60S; // Maximum time a qualified override stays in force before it self-clears
+    xOvrdGranted : BOOL; // TRUE while a qualified, still-in-time override is in force - a permissive only, never a permit
     tonDelOK : TON;
     rtOK	:	R_TRIG;
     tonOvrd	:	TON;
@@ -115,7 +118,9 @@ END_IF
 //xVeto:= i_xVeto AND (i_xVetoValveClosed AND NOT i_xVetoValveOpenDO);
 (* Input Trigger to close the Fast Shutter*)
 (* Neighboring Valves Should also be triggered to Close*)
-IF ((i_xTrigger) OR NOT (i_xPress_OK) OR NOT (i_xExt_OK))  AND NOT(xVeto) AND NOT (tonOvrd.Q AND i_xOverrideMode) THEN
+(* A trigger, a lost press-OK hardware signal or a lost external (MPS/PMPS) interlock always
+   closes the shutter - the override is not allowed to mask any of them. *)
+IF ((i_xTrigger) OR NOT (i_xPress_OK) OR NOT (i_xExt_OK))  AND NOT(xVeto) THEN
     xClose:= TRUE;
     xOpen:= FALSE;
     q_xVAC_FAULT_OK:= FALSE;
@@ -132,7 +137,7 @@ ELSIF (i_xCLS_SW) THEN
     q_xOPN_DO := FALSE;
     //i_xOPN_SW :=FALSE;
     xOpen:=FALSE;
-ELSIF ((rtOPN_SW.Q) AND xOPN_OK AND NOT i_xOpnLS) OR (tonOvrd.Q AND i_xOverrideMode) THEN
+ELSIF xOPN_OK AND (((rtOPN_SW.Q) AND NOT i_xOpnLS) OR xOvrdGranted) THEN
     q_xOPN_DO := TRUE;
 END_IF
 IF (xClose) AND (NOT i_xClsLS) THEN
@@ -186,8 +191,18 @@ IF rtOK.Q AND i_xOverrideOpen THEN
     fbLogger(sMsg:='Override expired', eSevr:=TcEventSeverity.Warning);
 END_IF
 
-//Override timer
+//Override qualification timer - the request must be held for tOvrd before it may act
 tonOvrd(IN:=i_xOverrideOpen, PT:=tOvrd);
+//Override duration timer - clears the request unconditionally after tOvrdDur, whether or
+//not the permit recovers, so a stuck interlock can never leave the override latched
+tonOvrdDur(IN:=tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND i_xOverrideOpen THEN
+    i_xOverrideOpen := FALSE;
+    fbLogger(sMsg:='Override cleared after its configured duration', eSevr:=TcEventSeverity.Warning);
+END_IF
+// Release the force open request when the system override is false
+IF NOT (i_xOverrideMode) THEN i_xOverrideOpen := FALSE; END_IF
+xOvrdGranted := tonOvrd.Q AND i_xOverrideMode AND NOT tonOvrdDur.Q;
 
 
 //Assign valve state

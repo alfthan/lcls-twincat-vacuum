@@ -21,6 +21,10 @@ END_VAR
 VAR
 
     tonOvrd	:	TON;
+    tonOvrdDur : TON; // Override duration timer: bounds a granted override to tOvrdDur
+    tOvrd : TIME := T#10S; // Continuous-true time the override request must be held before it is honoured
+    tOvrdDur : TIME := T#60S; // Maximum time a qualified override stays in force before it self-clears
+    xOvrdGranted : BOOL; // TRUE while a qualified, still-in-time override is in force - a permissive only, never a permit
     tonDelOK : TON;
     rtOK	:	R_TRIG;
     (*IO*)
@@ -43,11 +47,23 @@ tonDelOK(IN:=iq_stValve.xCLS_OK, PT:=T#10S);
 rtOK(CLK:=tonDelOK.Q);
 IF rtOK.Q THEN iq_stValve.pv_xOvrdCls :=FALSE; END_IF
 
-//Override timer
-tonOvrd(IN:=iq_stValve.pv_xOvrdCls, PT:=T#10S);
+// Release the Force Close bit when the system override is false
+IF NOT (i_xOverrideMode) THEN iq_stValve.pv_xOvrdCls := FALSE; END_IF
+//Override qualification timer - the request must be held for tOvrd before it may act
+tonOvrd(IN:=iq_stValve.pv_xOvrdCls, PT:=tOvrd);
+//Override duration timer - clears the request unconditionally after tOvrdDur, whether or
+//not the interlock recovers, so a stuck interlock can never leave the override latched
+tonOvrdDur(IN:=tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND iq_stValve.pv_xOvrdCls THEN
+    iq_stValve.pv_xOvrdCls := FALSE;
+END_IF
+xOvrdGranted := tonOvrd.Q AND i_xOverrideMode AND NOT tonOvrdDur.Q;
 
 (* Here's where the valve is closed *)
-iq_stValve.xCLS_DO := (iq_stValve.pv_xCLS_SW AND iq_stValve.xCLS_OK) OR (tonOvrd.Q AND i_xOverrideMode);]]></ST>
+(* The close request is computed in series with the close permit and with the external
+   interlock this block is given, so an override can never close the valve against a
+   tripped interlock and i_xExtILK_OK is no longer dead. *)
+iq_stValve.xCLS_DO := (iq_stValve.pv_xCLS_SW OR xOvrdGranted) AND iq_stValve.xCLS_OK AND i_xExtILK_OK;]]></ST>
     </Implementation>
     <Action Name="ACT_IO" Id="{c25df29b-6cf5-4052-842b-22ecdcba8c16}">
       <Implementation>

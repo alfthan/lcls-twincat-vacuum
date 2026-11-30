@@ -23,6 +23,13 @@ VAR
     TOF_SetSpeed: TON := (PT:=T#1S);
     TOF_RESET: TON :=(PT:=T#1S);
     i_iADCBits : UINT := 12;
+    (* Manual override: a time-qualified, self-clearing permissive only *)
+    tonOvrd      : TON;              // Override qualification timer
+    tonOvrdDur   : TON;              // Override duration timer: bounds how long a request is honoured
+    tOvrd        : TIME := T#10S;    // Continuous-true time the request must be held before it is honoured
+    tOvrdDur     : TIME := T#60S;    // Maximum override duration before the request self-clears
+    xOvrdGranted : BOOL;             // TRUE while a qualified, still-in-time override is in force
+
     (*IO*)
     (*inputs*)
     i_xDecel AT %I* : BOOL; //Link to brake input
@@ -63,21 +70,28 @@ iq_stPTM.q_xProtection := TRUE;//iq_stPTM.xExtRunOk;
 (*soft IO mapping*)
 ACT_IO();
 
+(* Override handling *)
+(* The override request is only a timed, self-clearing permissive.  It can no longer skip the
+   fault / external-run-permit branch below, and it is dropped after tOvrdDur whether or not
+   the fault or the permit recovers. *)
+tonOvrd(IN:=iq_stPTM.i_xOverride, PT:=tOvrd);
+tonOvrdDur(IN:=tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND iq_stPTM.i_xOverride THEN
+    iq_stPTM.i_xOverride := FALSE;
+    fbLogger(sMsg:='Override cleared after its configured duration', eSevr:=TcEventSeverity.Warning);
+END_IF
+xOvrdGranted := tonOvrd.Q AND NOT tonOvrdDur.Q;
+
 (* Basic pump supervisory section *)
-    (* If override mode, ignore everything else *)
-IF iq_stPTM.i_xOverride THEN
-    IF iq_stPTM.xRunSW THEN
-        iq_stPTM.q_RunDO:=TRUE;
-    ELSE
-        iq_stPTM.q_RunDO:=FALSE;
-    END_IF
-    //Handle faults - the way the Ebara cable is done, xFault is normally closed
-ELSIF iq_stPTM.i_xFault OR (iq_stPTM.q_RunDO AND NOT iq_stPTM.xExtRunOk) THEN
+(* A fault or the loss of the external run permit always de-energises the pump and is never
+   masked by an override; a run request (or a qualified override) is only honoured while
+   there is no fault and the external run permit is satisfied. *)
+IF iq_stPTM.i_xFault OR (iq_stPTM.q_RunDO AND NOT iq_stPTM.xExtRunOk) THEN
     iq_stPTM.q_RunDO:=FALSE;
     //iq_stPTM.q_xProtection:=FALSE;
     iq_stPTM.xRunSW:=FALSE;
     //And one for when we need to start the pump normally. Only allows pump to be started if ILK ok.
-ELSIF iq_stPTM.xRunSW AND iq_stPTM.xExtRunOk THEN
+ELSIF (iq_stPTM.xRunSW OR xOvrdGranted) AND iq_stPTM.xExtRunOk THEN
     iq_stPTM.q_RunDO:=TRUE;
 END_IF
 //One section for when pump is told to stop

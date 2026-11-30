@@ -37,6 +37,8 @@ MinPressure : REAL:= 1E-11; // Minimum readback pressure, pump must register pre
 stateTimer:TON;
 //Overrides
     tonOvrd	:	TON;
+    tonOvrdDur : TON; // Override duration timer: bounds a granted override to tOvrdDur
+    tOvrdDur : TIME := T#60S; // Maximum time an override request stays in force before it self-clears
     tonDelOK : TON;
     rtOK	:	R_TRIG;
     tOvrd	:	TIME := T#10s;
@@ -71,8 +73,11 @@ END_IF
 //stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
 
 (* Enable HV *)
+(* The HV enable is computed in series with the gauge pressure interlock and the gauge-OK
+   signal.  The override is deliberately absent from this expression: it can never energise
+   the ion pump against a bad vacuum, a missing gauge signal or a pump fault. *)
 IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
-    stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
+    stPump.q_xHVEna_DO := stPump.xHVEna_SW;
     stPump.xILKOk:= TRUE;
 ELSIF stPump.q_xHVEna_DO (*AND timer.Q*) THEN
     IF q_IG.rPRESS > (stPump.rHVEna_SP + stPump.rHYS_PR) THEN // Ion pumps when running switches off based on their own pressure readings
@@ -80,10 +85,8 @@ ELSIF stPump.q_xHVEna_DO (*AND timer.Q*) THEN
         stPump.xHVEna_SW := FALSE;
         stPump.xILKOk := FALSE;
     ELSE
-        stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
+        stPump.q_xHVEna_DO := stPump.xHVEna_SW;
     END_IF
-ELSIF (tonOvrd.Q AND i_xOverrideMode) THEN
-    stPump.q_xHVEna_DO := TRUE;
 ELSE
     stPump.q_xHVEna_DO  := FALSE;
     stPump.xHVEna_SW := FALSE;
@@ -150,8 +153,15 @@ IF rtOK.Q AND stPump.pv_xOvrdStart THEN
 END_IF
 // Release the Force DO bit when the system override is false
 IF NOT(i_xOverrideMode) THEN stPump.pv_xOvrdStart :=FALSE; END_IF
-//Override timer
+//Override qualification timer - the request must be held for tOvrd before it is honoured
 tonOvrd(IN:= stPump.pv_xOvrdStart, PT:=tOvrd);
+//Override duration timer - clears the request unconditionally after tOvrdDur, whether or not
+//the interlock recovers, so a stuck interlock can never leave the override latched
+tonOvrdDur(IN:= tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND stPump.pv_xOvrdStart THEN
+    stPump.pv_xOvrdStart := FALSE;
+    fbLogger(sMsg:='Override cleared after its configured duration', eSevr:=TcEventSeverity.Warning);
+END_IF
 ]]></ST>
       </Implementation>
     </Action>
@@ -187,7 +197,7 @@ tAction(CLK:=  stPump.q_xHVEna_DO);
 IF tAction.Q THEN fbLogger(sMsg:='Pump commanded to start', eSevr:=TcEventSeverity.Info); END_IF
 // Log override mode enabled
 tOverrideActivated(CLK:= (tonOvrd.Q AND i_xOverrideMode));
-IF tOverrideActivated.Q THEN fbLogger(sMsg:='Pump override mode activated', eSevr:=TcEventSeverity.Warning); END_IF
+IF tOverrideActivated.Q THEN fbLogger(sMsg:='Pump override requested - HV enable remains controlled by the pressure interlock', eSevr:=TcEventSeverity.Warning); END_IF
 
 
 // Log FAULT

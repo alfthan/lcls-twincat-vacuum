@@ -26,6 +26,10 @@ VAR
     tmrPT: TIME := T#180S;
     v1: BOOL;
     tonOvrd	:	TON;
+    tonOvrdDur : TON; // Override duration timer: bounds a granted override to tOvrdDur
+    tOvrd : TIME := T#10S; // Continuous-true time the override request must be held before it is honoured
+    tOvrdDur : TIME := T#60S; // Maximum time a qualified override stays in force before it self-clears
+    xOvrdGranted : BOOL; // TRUE while a qualified, still-in-time override is in force - a permissive only, never a permit
     tonDelOK : TON;
     rtOK	:	R_TRIG;
 
@@ -75,8 +79,17 @@ tonDelOK(IN:=q_stValve.xOPN_OK, PT:=T#10S);
 rtOK(CLK:=tonDelOK.Q);
 IF rtOK.Q THEN q_stValve.pv_xOvrdOpn :=FALSE; END_IF
 
-//Override timer
-tonOvrd(IN:=q_stValve.pv_xOvrdOpn, PT:=T#10S);
+// Release the Force Open bit when the system override is false
+IF NOT (i_xOverrideMode) THEN q_stValve.pv_xOvrdOpn := FALSE; END_IF
+//Override qualification timer - the request must be held for tOvrd before it may act
+tonOvrd(IN:=q_stValve.pv_xOvrdOpn, PT:=tOvrd);
+//Override duration timer - clears the request unconditionally after tOvrdDur, whether or
+//not the pump/ready/pressure/external-interlock permit recovers, so it can never stay latched
+tonOvrdDur(IN:=tonOvrd.Q, PT:=tOvrdDur);
+IF tonOvrdDur.Q AND q_stValve.pv_xOvrdOpn THEN
+    q_stValve.pv_xOvrdOpn := FALSE;
+END_IF
+xOvrdGranted := tonOvrd.Q AND i_xOverrideMode AND NOT tonOvrdDur.Q;
 
 
 (* Here's where the valve closes *)
@@ -92,7 +105,9 @@ IF At_HiVac AND q_stValve.q_xOPN_DO AND NOT tmrTP.Q THEN
 END_IF
 
 (* Here's where the valve opens *)
-q_stValve.q_xOPN_DO := (q_stValve.pv_xOPN_SW AND q_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
+(* The override is a permissive in series with the composite xOPN_OK permit (pump running and
+   ready, chamber pressure, external interlock), never a parallel path to the solenoid. *)
+q_stValve.q_xOPN_DO := (q_stValve.pv_xOPN_SW OR xOvrdGranted) AND q_stValve.xOPN_OK;
 
 (*Soft IO Mapping*)
 ACT_IO();]]></ST>
