@@ -63,6 +63,29 @@ STRUCT
 
     xLspd_IlkENA:   BOOL;
 
+(* Command handling *)
+    {attribute 'pytmc' := '
+    pv: CMD_ACK_SW;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    io: io
+    '}
+    xCmdAckSW   :   BOOL; //Acknowledge request: rising edge clears the latched command result
+    {attribute 'pytmc' := '
+    pv: CMD_DONE;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    io: i
+    '}
+    xCmdDone    :   BOOL; //Latched: run command accepted and executing, or reset pulse completed
+    {attribute 'pytmc' := '
+    pv: CMD_ERROR;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    io: i
+    '}
+    xCmdError   :   BOOL; //Latched: command refused or aborted, cleared by xCmdAckSW
+
 (* EPICS *)
     //xRunSW		:	BOOL; in Rough PUMP
     {attribute 'pytmc' := '

@@ -2,7 +2,27 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_KashiyamaPump_G" Id="{0b0502f2-0c6b-40fa-943b-64b4a6556c70}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Kashiyama pump. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+in the event of errors/ warnings. Provides interlocking interface.
+
+   Usage: one instance per pump, called every scan. The complete command and status
+   interface is the q_stPump structure (ST_KashiyamaDryPump).
+
+   Commands: pv_xRunSW (run request, driven by M_Run or by EPICS) and xResetSW
+   (reset request, driven by M_Reset or by EPICS) are level inputs. They are edge
+   detected inside this block, so a held input executes exactly once:
+     - run: accepted on the rising edge and refused without the interlock; the
+       accepted level keeps the pump running and the falling edge stops it
+     - reset: one bounded reset pulse per rising edge, only from the stopped state
+   The result of the last command is latched in xCmdDone / xCmdError and is cleared
+   only by a rising edge on xCmdAckSW. While a result is unacknowledged no new
+   command is accepted, so a completion or an abort cannot be lost.
+
+   Objectives: edge-triggered commands, abort on the falling edge, latched and
+   acknowledged results, de-energized outputs when the interlock is not satisfied.
+
+   History:
+     2026-11-30 - edge detect the run/reset commands, abort on a falling edge and
+                  latch Done/Error until acknowledged (finding #1517).*)
 FUNCTION_BLOCK FB_KashiyamaPump_G
 VAR_IN_OUT
 
@@ -16,7 +36,17 @@ VAR_OUTPUT
 END_VAR
 VAR
     TONtmr : TON;
-    resetTmr : TON;
+
+    (* Command handling *)
+    rtRun : R_TRIG;             //rising edge of the run request
+    ftRun : F_TRIG;             //falling edge of the run request
+    rtReset : R_TRIG;           //rising edge of the reset request
+    rtCmdAck : R_TRIG;          //rising edge of the acknowledge request
+    tonResetPulse : TON;        //bounds the reset pulse
+    tResetPulse : TIME := T#2S; //reset pulse width driven to the pump
+    xRunAccepted : BOOL;        //run request accepted and still held
+    xResetActive : BOOL;        //reset pulse in progress
+    xCmdResult : BOOL;          //a result has already been latched for the current command
 
     (* Output *)
     q_xRunDO 	AT%Q*:	BOOL;
@@ -30,16 +60,86 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[q_stPump.q_xRemoteDo := q_stPump.xRemoteSW;
+      <ST><![CDATA[(* Command inputs are edge detected: a held request cannot re-trigger every scan *)
+rtRun(CLK := q_stPump.pv_xRunSW);
+ftRun(CLK := q_stPump.pv_xRunSW);
+rtReset(CLK := q_stPump.xResetSW);
+rtCmdAck(CLK := q_stPump.xCmdAckSW);
+
+(* Acknowledge: clears the latched command result so the next command is accepted.
+   The request is released here so the acknowledge needs a fresh rising edge. *)
+IF rtCmdAck.Q THEN
+    q_stPump.xCmdDone  := FALSE;
+    q_stPump.xCmdError := FALSE;
+    q_stPump.xCmdAckSW := FALSE;
+END_IF
 
 //Only run when commanded to be in remote
+q_stPump.q_xRemoteDo := q_stPump.xRemoteSW;
 q_stPump.xIlkOK := q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK;
 
-IF q_stPump.xIlkOK THEN
-    q_stPump.q_xRunDO := q_stPump.pv_xRunSW;
-    ELSE
-        q_stPump.PV_xRunSW := FALSE;
-        q_stPump.q_xRunDO := FALSE;
+(* Run command: one command per rising edge, refused while the previous result is
+   unacknowledged and without the interlock *)
+IF rtRun.Q
+    AND NOT (q_stPump.xCmdDone OR q_stPump.xCmdError)
+    AND NOT xResetActive THEN
+        IF q_stPump.xIlkOK THEN
+            xRunAccepted := TRUE;
+            xCmdResult := FALSE;            //new command, new result
+        ELSE
+            q_stPump.pv_xRunSW := FALSE;    //refused: drop the held request
+            q_stPump.xCmdDone := FALSE;
+            q_stPump.xCmdError := TRUE;     //latched until acknowledged
+            xCmdResult := TRUE;
+        END_IF
+END_IF
+
+(* Falling edge: the run command stops, no result is latched *)
+IF ftRun.Q THEN
+    xRunAccepted := FALSE;
+END_IF
+
+(* Interlock lost while running: de-energize the run output and latch the abort *)
+IF xRunAccepted AND NOT q_stPump.xIlkOK THEN
+    xRunAccepted := FALSE;
+    q_stPump.pv_xRunSW := FALSE;
+    q_stPump.xCmdDone := FALSE;
+    q_stPump.xCmdError := TRUE;             //latched until acknowledged
+    xCmdResult := TRUE;
+END_IF
+
+q_stPump.q_xRunDO := xRunAccepted AND q_stPump.xIlkOK;
+
+(* Completion of the run command: the pump reports running. Latched once per
+   command and held until acknowledged. *)
+IF q_stPump.q_xRunDO AND q_stPump.i_xIsRun AND NOT xCmdResult THEN
+    q_stPump.xCmdDone := TRUE;
+    xCmdResult := TRUE;
+END_IF
+
+(* Reset command: one bounded pulse per rising edge, only from the stopped state *)
+IF rtReset.Q
+    AND NOT (q_stPump.xCmdDone OR q_stPump.xCmdError)
+    AND NOT xRunAccepted THEN
+        IF NOT q_stPump.i_xIsRun THEN
+            xResetActive := TRUE;
+            xCmdResult := FALSE;            //new command, new result
+        ELSE
+            q_stPump.xResetSW := FALSE;     //refused: the pump is still running
+            q_stPump.xCmdDone := FALSE;
+            q_stPump.xCmdError := TRUE;     //latched until acknowledged
+            xCmdResult := TRUE;
+        END_IF
+END_IF
+
+tonResetPulse(IN := xResetActive, PT := tResetPulse);
+q_stPump.q_xResetDo := xResetActive AND NOT tonResetPulse.Q;
+
+IF xResetActive AND tonResetPulse.Q THEN
+    xResetActive := FALSE;
+    q_stPump.xResetSW := FALSE;             //release the held request
+    q_stPump.xCmdDone := TRUE;              //latched until acknowledged
+    xCmdResult := TRUE;
 END_IF
 
 q_stPump.xLspd_IlkENA := q_stPump.xIlkOK;
@@ -50,13 +150,6 @@ IF q_stPump.xLspd_IlkENA THEN
         q_stPump.xLspdSW := FALSE;
         q_stPump.q_xLspdDo := FALSE;
 END_IF
-
-//resetTmr (In := iq_stPump.xResetSW, PT := T#2S);
-//IF resetTmr.Q THEN
-//	iq_stPump.xResetSW := FALSE;
-//END_IF
-
-q_stPump.q_xResetDo := NOT q_stPump.i_xIsRun AND q_stPump.xResetSW;
 
 //countdown Timer
 TONtmr (IN := q_stPump.i_xIsRun, PT := T#20S);
@@ -78,6 +171,20 @@ END_IF
 //Mapping
 M_IO();]]></ST>
     </Implementation>
+    <Method Name="M_Ack" Id="{9b9bee47-2ebe-4066-b061-6065204e8226}">
+      <Declaration><![CDATA[(* Acknowledge the latched command result (q_stPump.xCmdDone / xCmdError) so that
+   the next run or reset command is accepted. The latch is cleared on the rising
+   edge and the request is released, so the switch only has to be asserted once.
+   History: 2026-11-30 - added with the latched command result (finding #1517). *)
+METHOD M_Ack : BOOL
+VAR_INPUT
+    ack : BOOL; // Set true to clear the latched command result
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[THIS^.q_stPump.xCmdAckSW := ack;]]></ST>
+      </Implementation>
+    </Method>
     <Method Name="M_Alarm" Id="{7e55e378-9ab6-4983-add4-a4faf7232b2c}">
       <Declaration><![CDATA[METHOD M_Alarm : BOOL
 VAR_INPUT
@@ -142,7 +249,11 @@ END_VAR
       </Implementation>
     </Method>
     <Method Name="M_Reset" Id="{67101dd4-d330-4e76-8840-ca74fe68dd48}">
-      <Declaration><![CDATA[METHOD M_Reset : BOOL
+      <Declaration><![CDATA[(* Request one bounded reset pulse. The pulse starts on the rising edge of the
+   request and is only issued from the stopped state; holding the request does not
+   repeat it. The result is latched in q_stPump.xCmdDone / xCmdError until
+   q_stPump.xCmdAckSW is pulsed. *)
+METHOD M_Reset : BOOL
 VAR_INPUT
     reset : BOOL; // Set true to clear faults
 END_VAR
@@ -152,7 +263,11 @@ END_VAR
       </Implementation>
     </Method>
     <Method Name="M_Run" Id="{07262c3a-7667-4780-bcae-a56652bc1657}">
-      <Declaration><![CDATA[METHOD PUBLIC M_Run : BOOL
+      <Declaration><![CDATA[(* Request the pump to run. The command is accepted on the rising edge and refused
+   while a previous result is unacknowledged or without the interlock; the accepted
+   level keeps the pump running and the falling edge stops it. The result is
+   latched in q_stPump.xCmdDone / xCmdError until q_stPump.xCmdAckSW is pulsed. *)
+METHOD PUBLIC M_Run : BOOL
 VAR_INPUT
     run:bool; // set to true to run, false to stop;
 END_VAR

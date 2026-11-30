@@ -3,8 +3,10 @@
   <POU Name="FB_PfeifferTransaction" Id="{c8e24379-37d7-4891-a7fb-678229f3d3cc}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PfeifferTransaction
 VAR_INPUT
-    /// rising edge execute
+    /// rising edge execute; the falling edge aborts a transaction in progress
     i_xExecute: BOOL;
+    /// rising edge acknowledge: clears the latched q_xDone/q_xError/q_xTimeout result
+    i_xAcknowledge: BOOL;
     /// RS-485 Address of Pump
     i_iAddress: INT;
     /// False is data request, True is control command
@@ -34,7 +36,11 @@ VAR_IN_OUT
     iq_stSerialTXBuffer: ComBuffer;
 END_VAR
 VAR
+    /// Rising edge of i_xExecute - starts one transaction.
     rtExecute: R_TRIG;
+    /// Rising edge of i_xAcknowledge - clears the latched result.
+    rtAcknowledge: R_TRIG;
+    /// Transaction step: 0 = idle, 10/20/30 in flight, 100 done, 9000 fault.
     iStep: INT;
     fbClearComBuffer: ClearComBuffer;
     sSendString: STRING;
@@ -52,19 +58,66 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* This function block performs serial transactions with a Pfeiffer RC400 Pump controller *)
+      <ST><![CDATA[(* This function block performs serial transactions with a Pfeiffer RC400 Pump controller.
 
-(* rising edge trigger *)
+   Usage: one instance per controller, called every scan with the EL6002 com buffers.
+   One request/reply exchange runs per rising edge of i_xExecute.
+
+   Command handling (conv_4131eec9c934):
+     - the transaction starts on the rising edge of i_xExecute only, so a held
+       execute cannot re-run the command
+     - i_xExecute is monitored in every in-flight step (10/20/30); dropping it
+       aborts the transaction, flushes the com buffers and latches the fault
+     - q_xDone / q_xError / q_xTimeout are latched when the transaction terminates
+       and are cleared only by a rising edge on i_xAcknowledge; a new request is
+       ignored while a result is still unacknowledged
+
+   History:
+     2026-11-30 - abort an in-flight transaction on a falling execute and hold the
+                  Done/Error/Timeout result until it is acknowledged (finding #1546).
+*)
+
+(* Acknowledge first, so a result latched by this same scan is not cleared again. *)
+rtAcknowledge(CLK:= i_xAcknowledge);
+IF rtAcknowledge.Q THEN
+    q_xDone := FALSE;
+    q_xError := FALSE;
+    q_xTimeout := FALSE;
+    q_sResult := '';
+    iStep := 0;
+END_IF
+
+(* rising edge trigger: start one transaction, but only once the previous result has
+   been acknowledged *)
 rtExecute(CLK:= i_xExecute);
-IF rtExecute.Q THEN
+IF rtExecute.Q AND NOT (q_xDone OR q_xError OR q_xTimeout) THEN
     q_xDone	:= FALSE;
     q_sResponseData := '';
     q_xError := FALSE;
-    //q_xTimeout := FALSE;
+    q_xTimeout := FALSE;
     q_sResult:= '';
     q_sLastSentString := '';
     q_sLastReceivedString:= '';
     iStep := 10;
+END_IF
+
+(* falling edge abort: the command must stop when i_xExecute drops, also while the
+   frame is still being sent or the reply is still outstanding. Only the in-flight
+   steps 10-30 abort here: step 0 is idle, step 100 holds the latched completion and
+   step 9000 holds the latched fault until they are acknowledged. *)
+IF NOT i_xExecute AND (iStep = 10 OR iStep = 20 OR iStep = 30) THEN
+    (* release the receive helper and flush both buffers so a later transaction
+       cannot continue the aborted frame *)
+    fbReceiveString(
+        Reset:= TRUE,
+        ReceivedString:= sReceivedString,
+        RXbuffer:= iq_stSerialRXBuffer );
+    fbClearComBuffer(Buffer:= iq_stSerialRXBuffer);
+    fbClearComBuffer(Buffer:= iq_stSerialTXBuffer);
+    tonTimeout(IN:= FALSE);
+    q_xDone := FALSE;
+    q_sResult := 'Transaction aborted: the execute input dropped before the transaction completed.';
+    iStep := 9000; (* latched fault: the command was not carried out *)
 END_IF
 
 CASE iStep OF
@@ -153,13 +206,10 @@ CASE iStep OF
             END_IF
         END_IF
 
-    100: (* done *)
-        IF  i_xExecute = FALSE THEN
-            q_xDone:= FALSE;
-            iStep := 0;
-        END_IF
+    100: (* done - q_xDone stays latched until it is acknowledged *)
+        ;
 
-    9000:
+    9000: (* error - q_xError stays latched until it is acknowledged *)
         q_xError := TRUE;
 
 
