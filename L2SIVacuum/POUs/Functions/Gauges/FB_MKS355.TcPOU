@@ -24,6 +24,7 @@ VAR
     rV : REAL;
     GaugeTurnOnTmr : TON;
     tStartupTimer:TON;
+    tPGNotOK : R_TRIG; // Edge detect loss of the backing gauge health signal (for logging)
     iTermBits: UINT := 30518 ; // The terminal's maximum value in bits
     (*IOs to be linked*)
     /// Controls and I/Os
@@ -94,7 +95,16 @@ END_IF
 (* This FB also implements some hysteresis so the gauge doesn't have rapid power cycling while near the turn on boundary *)
 
 
-IF PG.rPRESS <= IG.rPRO_SP AND PG.xPRESS_OK THEN
+(* Fail-safe backing gauge validation.
+   PG.xPRESS_OK is the normally closed / fail-safe health signal of the backing gauge: FALSE
+   means the gauge lost its signal, is disconnected or its wiring is broken or unpowered. That
+   is an interlock failure and never a permissive, so the interlock is dropped and the high
+   voltage de-energized before any pressure or hysteresis logic is evaluated. *)
+IF NOT PG.xPRESS_OK THEN
+    IG.q_xHV_DIS := FALSE; // De-energize the ion gauge high voltage
+    IG.xHV_SW := FALSE;    // Drop the HV request so the gauge cannot auto-restart
+    IG.xILKOk := FALSE;    // Backing gauge health lost -> interlock NOT OK
+ELSIF PG.rPRESS <= IG.rPRO_SP THEN
     IG.q_xHV_DIS := IG.xHV_SW;
     IG.xILKOk := TRUE;
 ELSIF IG.q_xHV_DIS THEN
@@ -133,6 +143,12 @@ ACT_Recover();]]></ST>
 IF (IG.xLog) THEN
     IF NOT IG.xILKOk AND IG.q_xHV_DIS THEN
             fbLogger(sMsg:='Lost external interlock while gauge was on.', eSevr:=TcEventSeverity.Critical);
+    END_IF
+
+    // Log loss of the normally closed backing gauge health signal
+    tPGNotOK(CLK:= NOT PG.xPRESS_OK);
+    IF tPGNotOK.Q THEN
+        fbLogger(sMsg:='Backing gauge interlock lost: ion gauge high voltage de-energized.', eSevr:=TcEventSeverity.Critical);
     END_IF
 
 

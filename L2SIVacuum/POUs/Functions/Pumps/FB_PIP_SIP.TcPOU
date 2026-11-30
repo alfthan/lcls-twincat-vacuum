@@ -25,8 +25,9 @@ VAR
  (* IO Controls *)
  q_xHVEna_DO AT %Q*: BOOL;	// Enable High Voltage when TRUE
  i_iPRESS  AT %I*: INT;  //
- i_xIP_ON  AT %I* : BOOL;
- i_xError  AT %I* : BOOL;
+ i_xIP_ON  AT %I* : BOOL; // NO contact, TRUE when the pump high voltage is on
+ i_xError  AT %I* : BOOL; // NC (fail-safe) error contact: TRUE = pump healthy, FALSE = pump fault or lost/unpowered signal
+ xPumpFault : BOOL;       // Fail-safe pump fault decoded from the NC error contact (NOT i_xError)
 
 // For logging
 tTimeOutAction : F_TRIG;
@@ -55,6 +56,13 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* Does Gamma Ion pump HV interlock. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+
+(* Fail-safe pump fault input.
+   i_xError is a normally closed (NC) error contact on the SIP controller: the circuit is
+   closed while the pump is healthy, and opens on a pump fault, on a broken wire or when the
+   controller is unpowered. The raw input is therefore inverted, so a lost or de-energized
+   signal is treated as a fault instead of reading as healthy. *)
+xPumpFault := NOT i_xError;
 
 (*Ensures the set point is not higher than 1.0E-4*)
 IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
@@ -90,6 +98,14 @@ END_IF
 //stPump.q_xHVEna_DO := stPump.xHVEna_SW AND stPump.xHV_ExtIlk;
 //stPump.xHVEna_SW := stPump.q_xHVEna_DO;
 
+(* A pump fault (including a lost or unpowered NC error contact) forces the safe state:
+   high voltage de-energized and interlock NOT OK. This is applied after the HV enable logic
+   above so auto-on cannot re-energize the pump while the fault is present. *)
+IF xPumpFault THEN
+    stPump.q_xHVEna_DO := FALSE;
+    stPump.xILKOk := FALSE;
+END_IF
+
 timer(IN:= NOT stPump.q_xHVEna_DO, PT:= T#1s);
 
 // TAW Experimental ion pump timeout
@@ -100,7 +116,7 @@ IF tTimeOutAction.Q THEN  fbLogger(sMsg:='Pump time out.', eSevr:=TcEventSeverit
 
 
 (*Pump STATE*)
-IF tPumpStartTimeout.Q OR i_xError  THEN //Pump timeout
+IF tPumpStartTimeout.Q OR xPumpFault  THEN //Pump timeout or NC error contact open
     stPump.eState := pumpFAULT;
 ELSIF stPump.q_xHVEna_DO AND NOT stPump.i_xHV_DI THEN
     stPump.eState := pumpSTARTING;
@@ -155,6 +171,12 @@ tonOvrd(IN:= stPump.pv_xOvrdStart, PT:=tOvrd);
 
 IF NOT (stPump.xILKOk) AND ((ePrevState = pumpRUNNING) OR (ePrevState = pumpSTARTING)) AND NOT tonOvrd.Q THEN
     fbLogger(sMsg:='Pump turned off due to loss of interlock.', eSevr:=TcEventSeverity.Critical);
+END_IF
+
+// Log loss of the normally closed pump error contact (fault or broken/unpowered wiring)
+tErrorPresent(CLK:= xPumpFault);
+IF tErrorPresent.Q THEN
+    fbLogger(sMsg:='Pump error contact open: pump fault or lost/unpowered error signal.', eSevr:=TcEventSeverity.Critical);
 END_IF
 
 //STATE Logger
@@ -244,7 +266,7 @@ q_IG.sPath := This^.stPump.sPath;
     <Action Name="IO" Id="{3a4a1d4a-f60a-48a4-af8c-976f2bbdfa37}">
       <Implementation>
         <ST><![CDATA[stPump.sIlkDeviceName := This^.i_stGauge.sPath;
-stPump.xError := i_xError;// (stPump.eState = pumpFAULT);
+stPump.xError := xPumpFault;// (stPump.eState = pumpFAULT);
 stPump.xOverrideMode := i_xOverrideMode;
 (*inputs*)
 stPump.i_iPRESS:=	i_iPRESS;

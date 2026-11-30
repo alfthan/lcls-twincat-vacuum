@@ -1,0 +1,86 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_TurbVentvalve_NO_Test" Id="{a4c1f6b2-58b7-4c0e-9a25-6f1d3f0c7b41}" SpecialFunc="None">
+    <Declaration><![CDATA[(* FB_TurbVentvalve_NO_Test - TcUnit test suite for the Agilent turbo vent valve interlock.
+
+   Verifies that the normally open vent valve is forced CLOSED (safe state) whenever the turbo
+   cannot be positively confirmed stopped: while it is running, when the turbo run/ramp feedback
+   is lost (broken wire / unpowered controller) and during the hold-off after a stop.
+
+   History :
+     2026-11-30, audit fix (finding 1527): initial version covering the fail-safe validation of
+                 the turbo run/ramp interlock inputs.
+*)
+FUNCTION_BLOCK FB_TurbVentvalve_NO_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    fb_TurbVentvalve : FB_TurbVentvalve_NO; // Block under test
+    stPTM : ST_AgilentPTM; // Simulated Agilent turbo pump status
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_TurboRunning();
+M_FeedbackLost();
+M_StopHoldOff();]]></ST>
+    </Implementation>
+    <Method Name="M_FeedbackLost" Id="{b6d0f2a3-2b1e-4c88-8a44-90b7cc3e1d02}">
+      <Declaration><![CDATA[METHOD M_FeedbackLost
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TurbVentvalve_ClosedOnLostRunRampSignal');
+(* The turbo tripped because its run/ramp feedback was lost (broken wire or unpowered
+   controller): the valve must stay closed instead of venting a possibly spinning turbo. *)
+THIS^.stPTM.eState := pumpFAULT;
+THIS^.stPTM.q_RunDO := FALSE;
+THIS^.stPTM.i_xR1 := FALSE;
+THIS^.stPTM.i_xSTART := FALSE;
+THIS^.fb_TurbVentvalve.q_stValve.pv_xCLS_SW := FALSE;
+THIS^.fb_TurbVentvalve(i_stPTM := THIS^.stPTM);
+AssertTrue(THIS^.fb_TurbVentvalve.q_stValve.xCLS_DO, 'Vent valve opened although the turbo run/ramp feedback is lost');
+TEST_FINISHED_NAMED('TurbVentvalve_ClosedOnLostRunRampSignal');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_StopHoldOff" Id="{c7e1a3b4-3c2f-4d99-9b55-a1c8dd4f2e13}">
+      <Declaration><![CDATA[METHOD M_StopHoldOff
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TurbVentvalve_HoldOffAfterStop');
+(* A freshly stopped turbo must not permit venting until the hold-off has expired. *)
+THIS^.stPTM.eState := pumpSTOPPED;
+THIS^.stPTM.q_RunDO := FALSE;
+THIS^.stPTM.i_xR1 := FALSE;
+THIS^.stPTM.i_xSTART := FALSE;
+THIS^.fb_TurbVentvalve.q_stValve.pv_xCLS_SW := FALSE;
+THIS^.fb_TurbVentvalve(i_stPTM := THIS^.stPTM);
+AssertTrue(THIS^.fb_TurbVentvalve.q_stValve.xCLS_DO, 'Vent valve opened before the turbo stopped hold-off expired');
+TEST_FINISHED_NAMED('TurbVentvalve_HoldOffAfterStop');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_TurboRunning" Id="{d8f2b4c5-4d3a-4eaa-8c66-b2d9ee5a3f24}">
+      <Declaration><![CDATA[METHOD M_TurboRunning
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('TurbVentvalve_ClosedWhileTurboRunning');
+(* Venting must never be permitted while the turbo is running. *)
+THIS^.stPTM.eState := pumpRUNNING;
+THIS^.stPTM.q_RunDO := TRUE;
+THIS^.stPTM.i_xR1 := TRUE;
+THIS^.stPTM.i_xSTART := FALSE;
+THIS^.fb_TurbVentvalve.q_stValve.pv_xCLS_SW := FALSE;
+THIS^.fb_TurbVentvalve(i_stPTM := THIS^.stPTM);
+AssertTrue(THIS^.fb_TurbVentvalve.q_stValve.xCLS_DO, 'Vent valve not forced closed while the turbo is running');
+AssertTrue(THIS^.fb_TurbVentvalve.q_xCLS_DO, 'Vent valve close output not driven while the turbo is running');
+TEST_FINISHED_NAMED('TurbVentvalve_ClosedWhileTurboRunning');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
