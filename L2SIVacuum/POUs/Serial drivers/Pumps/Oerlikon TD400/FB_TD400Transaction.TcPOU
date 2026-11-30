@@ -57,6 +57,8 @@ VAR
     iStep: INT;
     fbClearComBuffer: ClearComBuffer;
     tonTimeout: TON;
+    /// Watchdog for the serial send: bounds step 20 so a stalled TX buffer cannot hang the FB
+    tonSendTimeout: TON;
     wTemp: WORD;
     dwTemp: DWORD;
     i: INT;
@@ -89,6 +91,8 @@ CASE iStep OF
     10: (* clear com buffers *)
         fbClearComBuffer(Buffer:= iq_stSerialRXBuffer);
         fbClearComBuffer(Buffer:= iq_stSerialTXBuffer);
+        (* reset the send watchdog so step 20 sees a clean rising edge *)
+        tonSendTimeout(IN:= FALSE);
 
         (* build the send data *)
         (* byte 0 STX *)
@@ -130,7 +134,8 @@ CASE iStep OF
         q_abLastSentArray := q_abSendData;
         iStep := iStep + 10;
 
-    20: (* Finish sending the data *)
+    20: (* Finish sending the data, bounded by i_tTimeOut *)
+        tonSendTimeout(IN:= TRUE, PT:= i_tTimeOut);
         IF fbSendData.Busy THEN
             fbSendData( TXbuffer:= iq_stSerialTXBuffer );
         ELSIF fbSendData.Error <> 0 THEN
@@ -144,6 +149,12 @@ CASE iStep OF
             pReceiveData:= ADR(q_abResponseData),
             Reset:= TRUE,
             RXbuffer:= iq_stSerialRXBuffer);
+        (* bound the send: a TX helper that never releases Busy must fault, not hang the FB *)
+        IF iStep = 20 AND tonSendTimeout.Q THEN
+            q_sResult := 'Send of TD400 frame did not complete within timeout period';
+            q_xTimeout := TRUE;
+            iStep := 9000;
+        END_IF
         tonTimeout(IN:= FALSE);
 
     30: (* Get reply *)

@@ -44,6 +44,8 @@ VAR
     fbReceiveString: ReceiveString;
     sReceivedString: STRING;
     tonTimeout: TON;
+    /// Watchdog for the serial send: bounds step 20 so a stalled TX buffer cannot hang the FB
+    tonSendTimeout: TON;
     sRXStringForChecksum: STRING;
     sReceiveStringWOChecksum: STRING;
     sRXCheckSum: STRING;
@@ -74,6 +76,8 @@ CASE iStep OF
     10: (* clear com buffers *)
         fbClearComBuffer(Buffer:= iq_stSerialRXBuffer);
         fbClearComBuffer(Buffer:= iq_stSerialTXBuffer);
+        (* reset the send watchdog so step 20 sees a clean rising edge *)
+        tonSendTimeout(IN:= FALSE);
 
         (* build the send string *)
         fbFormatString( sFormat:= '%0.3d', arg1:= F_INT(i_iAddress), sOut=> sSendString); (* address *)
@@ -95,7 +99,8 @@ CASE iStep OF
         q_sLastSentString := sSendString;
         iStep := iStep + 10;
 
-    20: (* Finish sending the String *)
+    20: (* Finish sending the String, bounded by i_tTimeOut *)
+        tonSendTimeout(IN:= TRUE, PT:= i_tTimeOut);
         IF fbSendString.Busy THEN
             fbSendString( SendString:= sSendString, TXbuffer:= iq_stSerialTXBuffer );
         ELSIF fbSendString.Error <> 0 THEN
@@ -109,6 +114,12 @@ CASE iStep OF
             Reset:= TRUE,
             ReceivedString:= sReceivedString,
             RXbuffer:= iq_stSerialRXBuffer );
+        (* bound the send: a TX helper that never releases Busy must fault, not hang the FB *)
+        IF iStep = 20 AND tonSendTimeout.Q THEN
+            q_sResult := 'Send of Pfeiffer command did not complete within timeout period';
+            q_xTimeout := TRUE;
+            iStep := 9000;
+        END_IF
         tonTimeout(IN:= FALSE);
 
     30: (* Get reply *)
