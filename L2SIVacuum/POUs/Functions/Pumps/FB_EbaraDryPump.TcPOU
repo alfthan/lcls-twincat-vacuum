@@ -68,13 +68,26 @@ ELSE
     stpump.q_xMPStart := stpump.pv_xRunSW := FALSE;
 END_IF
 
+//Start-up watchdog: bound the wait for main pump run feedback after the start command
+xStartUpFault := SUPER^.M_WatchStartUp(xRunCmd := stPump.q_xMPStart,
+                                       xRunFeedback := stPump.i_xMPStatus,
+                                       xReset := stPump.pv_xResetSW,
+                                       tTimeOut := gc_tPumpStartUpTimeOut);
+IF xStartUpFault THEN
+    //A pump that never confirmed its start must not stay commanded: drop the run command
+    stPump.pv_xRunSW := FALSE;
+    stPump.q_xMPStart := FALSE;
+END_IF
+
 //Booster pump
 stpump.xBPIlk := i_xVlvOpn AND stpump.i_xMPStatus AND (i_stBPGauge.rPRESS < stpump.rBPIlkSP) AND i_stbpgauge.xPRESS_OK;
 stpump.tonBP(IN:=stpump.xBPIlk);
 stpump.q_xBPStart := stpump.tonBP.Q;
 
 (*State evaluation*)
-IF stPump.i_xAlarm THEN
+IF xStartUpFault THEN
+    stpump.eState := pumpFAULT; //Latched start-up timeout, no run feedback
+ELSIF stPump.i_xAlarm THEN
     stpump.eState := pumpFAULT;
 ELSIF NOT stpump.q_xMPStart AND stPump.i_xAlarm THEN
         stpump.eState := pumpSTOPPED;
@@ -107,7 +120,7 @@ stPump.i_xWarning:= NOT i_xWarning;
 // These are normally closed inputs
 stPump.xWrn := NOT i_xWarning;
 stPump.i_xAlarm:=	NOT(i_xAlarmOK);
-StPump.xErr := NOT(i_xAlarmOK);
+StPump.xErr := NOT(i_xAlarmOK) OR xStartUpFault; //Error summary, includes the latched start-up timeout
 stPump.i_xRemote:= i_xRemote;]]></ST>
       </Implementation>
     </Action>

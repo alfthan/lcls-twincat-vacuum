@@ -26,6 +26,13 @@ q_xMPStart	:	BOOL; //Main Pump start
     io: i;
     '}
 q_xBPStart	:	BOOL; // Booster Pump start (this can be started by the pump automatically)
+{attribute 'pytmc' := '
+    pv: RST_SW;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    io: io;
+    '}
+pv_xResetSW	:	BOOL; //Start-up fault acknowledge / reset switch
 
 xBPIlk	:	BOOL;	//Booster pump interlock
 rBPIlkSP	:	REAL := 30; //Booster pump pressure setpoint

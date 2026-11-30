@@ -43,13 +43,27 @@ ELSE
         stPump.q_xRunDO := FALSE;
 END_IF
 
+//Start-up watchdog: bound the wait for run feedback after the run command is issued
+xStartUpFault := SUPER^.M_WatchStartUp(xRunCmd := stPump.q_xRunDO,
+                                       xRunFeedback := stPump.i_xIsRun,
+                                       xReset := stPump.q_xReset,
+                                       tTimeOut := gc_tPumpStartUpTimeOut);
+IF xStartUpFault THEN
+    //A pump that never confirmed its start must not stay commanded: drop the run command
+    stPump.pv_xRunSW := FALSE;
+    stPump.q_xRunDO := FALSE;
+END_IF
+
 (*State evaluation*)
-IF NOT(stPump.i_xAlarmOK ) THEN
+IF xStartUpFault THEN //Latched start-up timeout, no run feedback
+     ePrevState := stpump.eState;
+    stpump.eState := pumpFAULT;
+ELSIF NOT(stPump.i_xAlarmOK ) THEN
      ePrevState := stpump.eState;
     stpump.eState := pumpFAULT;
 ELSIF NOT stpump.q_xRunDo AND stPump.i_xAlarmOK THEN
         stpump.eState := pumpSTOPPED;
-ELSIF NOT stpump.q_xRunDo AND NOT stPump.i_xIsRun THEN
+ELSIF stpump.q_xRunDo AND NOT stPump.i_xIsRun THEN //Commanded, run feedback has not confirmed yet
         stpump.eState := pumpSTARTING;
 ELSIF stPump.i_xIsRun THEN
         stpump.eState := pumpRUNNING;
@@ -67,7 +81,7 @@ ACT_Logger();]]></ST>
     <Action Name="ACT_IO" Id="{1807940c-3fbb-4008-9507-5845d2fff7d5}">
       <Implementation>
         <ST><![CDATA[stPump.i_xAlarmOK:=	i_xAlarmOK;
-stPump.xErr:=	NOT(i_xAlarmOK);
+stPump.xErr:=	NOT(i_xAlarmOK) OR xStartUpFault; //Error summary, includes the latched start-up timeout
 stPump.i_xIsRun := i_xIsRun;
 (*outputs*)
 q_xRunDo:=stPump.q_xRunDo;

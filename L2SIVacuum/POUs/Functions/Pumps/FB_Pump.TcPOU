@@ -10,6 +10,10 @@ VAR
     tAction : R_TRIG; // Primary action of this device (OPN_DO, PUMP_RUN, etc.)
     tFault : F_TRIG;
     tILK: TON;
+    // Start-up watchdog (see M_WatchStartUp)
+    tStartUpTmo : TON; // Times the wait for run feedback after a run command
+    rtStartUpReset : R_TRIG; // Rising edge of the start-up fault acknowledge
+    xStartUpFault : BOOL; // Latched start-up timeout fault
     // For Persistent Data
     bRestorePersistentData	:	BOOL:=TRUE;
 END_VAR
@@ -26,5 +30,50 @@ END_VAR
         <ST><![CDATA[]]></ST>
       </Implementation>
     </Action>
+    <Method Name="M_WatchStartUp" Id="{65eeea8b-6e0e-4f6d-80b1-9e049d7c6992}">
+      <Declaration><![CDATA[METHOD M_WatchStartUp : BOOL
+(* Start-up watchdog shared by every pump function block.
+
+Purpose: a pump commanded to run must confirm with run feedback within a bounded time. Without
+this, a pump that never starts (failed contactor, lost feedback wiring, dead tach/status contact)
+stays commanded indefinitely with no fault and no operator indication. The wait for run feedback
+is timed; on expiry a start-up fault is latched, logged with an explicit message, and the caller
+drops the run command so the pump cannot remain energized.
+
+Usage: call once per PLC cycle with the run command actually issued to the device, the device run
+feedback, the fault acknowledge input and the start-up window. The return value is the latched
+fault state: TRUE from the timeout until the fault is acknowledged from a known-safe state
+(no run feedback) and only on the rising edge of xReset, so neither dropping the run command
+nor a reset switch that is left on can dismiss the fault.
+
+History:
+    2026-11-30  Bound the pump start-up wait (audit findings #682, #1500, #1501)
+*)
+VAR_INPUT
+    xRunCmd      : BOOL; // Run command currently issued to the device
+    xRunFeedback : BOOL; // Device run feedback, proves the command took effect
+    xReset       : BOOL; // Fault acknowledge
+    tTimeOut     : TIME; // Start-up window
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Clear the latch only on a fresh acknowledge from a known-safe state (no run feedback)
+rtStartUpReset(CLK := xReset);
+IF xStartUpFault AND rtStartUpReset.Q AND NOT xRunFeedback THEN
+    xStartUpFault := FALSE;
+    fbLogger(sMsg:='Pump start-up timeout fault acknowledged and cleared.', eSevr:=TcEventSeverity.Info);
+END_IF
+
+// Time the wait for run feedback; a pump that never confirms trips the latched fault
+tStartUpTmo(IN := xRunCmd AND NOT xRunFeedback, PT := tTimeOut);
+IF tStartUpTmo.Q AND NOT xStartUpFault THEN
+    xStartUpFault := TRUE;
+    fbLogger(sMsg:='Pump start-up timeout: run feedback was not confirmed within the start-up window; run command dropped.',
+             eSevr:=TcEventSeverity.Critical);
+END_IF
+
+M_WatchStartUp := xStartUpFault;]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

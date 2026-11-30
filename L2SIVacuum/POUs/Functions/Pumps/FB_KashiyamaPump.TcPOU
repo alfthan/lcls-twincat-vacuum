@@ -3,7 +3,7 @@
   <POU Name="FB_KashiyamaPump" Id="{c252a3ee-f366-44ed-9d74-8c0f474d15b1}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Kashiyama pump. Turns off pump
 in the event of errors/ warnings. Provides interlocking interface.*)
-FUNCTION_BLOCK FB_KashiyamaPump
+FUNCTION_BLOCK FB_KashiyamaPump EXTENDS FB_Pump
 VAR_IN_OUT
 
 END_VAR
@@ -42,6 +42,17 @@ IF q_stPump.xIlkOK THEN
         q_stPump.q_xRunDO := FALSE;
 END_IF
 
+//Start-up watchdog: bound the wait for run feedback after the run command is issued
+xStartUpFault := SUPER^.M_WatchStartUp(xRunCmd := q_stPump.q_xRunDO,
+                                       xRunFeedback := q_stPump.i_xIsRun,
+                                       xReset := q_stPump.xResetSW,
+                                       tTimeOut := gc_tPumpStartUpTimeOut);
+IF xStartUpFault THEN
+    //A pump that never confirmed its start must not stay commanded: drop the run command
+    q_stPump.pv_xRunSW := FALSE;
+    q_stPump.q_xRunDO := FALSE;
+END_IF
+
 q_stPump.xLspd_IlkENA := q_stPump.q_xRunDO;
 
 IF q_stPump.xLspd_IlkENA THEN
@@ -63,7 +74,9 @@ TONtmr (IN := q_stPump.i_xIsRun, PT := T#20S);
 q_stPump.RdyTmr := TO_REAL(TONtmr.PT) - TO_REAL(TONtmr.ET);
 
 (*State evaluation*)
-IF NOT q_stPump.i_xAlarmOK THEN
+IF xStartUpFault THEN
+    q_stPump.eState := pumpFAULT; //Latched start-up timeout, no run feedback
+ELSIF NOT q_stPump.i_xAlarmOK THEN
     q_stPump.eState := pumpFAULT;
 ELSIF NOT q_stPump.q_xRunDo AND q_stPump.i_xAlarmOK THEN
         q_stPump.eState := pumpSTOPPED;
@@ -89,7 +102,10 @@ ACT_IO();]]></ST>
     q_stPump.i_xRemote := i_xRemote;
     q_stPump.i_xAlarmOK :=	i_xAlarm;
     q_stPump.i_xWarningOK :=	i_xWarning;
-    q_stPump.i_xIsRun :=	i_xIsRun;]]></ST>
+    q_stPump.i_xIsRun :=	i_xIsRun;
+
+(* Logic status *)
+    q_stPump.xErr := NOT q_stPump.i_xAlarmOK OR xStartUpFault; //Error summary, includes the latched start-up timeout]]></ST>
       </Implementation>
     </Action>
     <Method Name="M_Run" Id="{56315e99-177b-4dfb-94ee-8835f17aed2f}">

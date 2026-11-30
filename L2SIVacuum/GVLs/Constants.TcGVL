@@ -3,6 +3,9 @@
   <GVL Name="Constants" Id="{352ad9bf-a34d-4366-bd0d-dad0c46d83d9}">
     <Declaration><![CDATA[VAR_GLOBAL CONSTANT
     gc_iSizeOfGGOArray : INT := 50;
+    // Start-up window of a pump commanded to run: run feedback must confirm within this time,
+    // otherwise the pump function block trips a latched start-up fault and drops the run command.
+    gc_tPumpStartUpTimeOut : TIME := T#20S;
     gc_GaugeValidState :	INT := 4;
 END_VAR
 ]]></Declaration>
