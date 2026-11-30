@@ -1,8 +1,29 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_MKS909" Id="{e4d2d06a-72de-4bb3-a238-37b2fab13b2b}" SpecialFunc="None">
-    <Declaration><![CDATA[(* Standard MKS 909 hot cathode *)
-(* works for 972 and 925 *)
+    <Declaration><![CDATA[(*
+    FB_MKS909 - MKS 909 series hot-cathode ion gauge (works for 972 and 925).
+
+    PURPOSE
+        Converts the analog pressure signal of an MKS 909/972/925 controller
+        into a pressure reading, evaluates the pressure-OK interlock and drives
+        the HV-disable output of the gauge.
+
+    OBJECTIVES
+        - Restore the tunables (rVAC_SP, rPRO_SP, rHYS_PR) from the persistent
+          store on the first PLC scan, so a tuned threshold survives a restart.
+        - Keep the store up to date when a tunable is changed through EPICS,
+          but only when the live value differs from the last written one and
+          only after tWriteback, so a changing or oscillating setpoint cannot
+          rewrite the persistent store every scan and wear or block it.
+        - Run the persistence plumbing exactly once per scan.
+
+    HISTORY
+        2026-11-30 / Scirix Agent
+            Added this header and the change-detected, throttled write-back of
+            the tunables; removed the second ACT_Persistent call per scan
+            (audit finding #1498, convention conv_0955e202f5e6).
+)
 
 FUNCTION_BLOCK FB_MKS909 EXTENDS FB_GaugeBase
 
@@ -29,6 +50,9 @@ VAR
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
     q_xHV_DIS AT %Q* : BOOL := TRUE; // Active Low
+    tWriteback        : TIME := T#10S; // Interval between two persistent write-backs
+    tonWriteback      : TON; // Throttle timer of the persistent write-back
+    xWritebackPending : BOOL; // TRUE while a tunable differs from the store contents
 
 END_VAR
 ]]></Declaration>
@@ -83,13 +107,11 @@ IG.xAT_VAC := IG.xPRESS_OK AND (IG.rPRESS < IG.rVAC_SP);
 
 (*Soft IO Mapping*)
 ACT_IO();
-(*Load or save the persistent variables*)
-ACT_Persistent();
 
 (*Logger*)
 THIS^.ACT_Logger();
 
-(*Load or save the persistent variables*)
+(*Load or save the persistent variables; once per scan*)
 ACT_Persistent();
 ]]></ST>
     </Implementation>
@@ -153,18 +175,25 @@ IF (SUPER^.bRestorePersistentData) THEN
         IG.rHYS_PR := rHYS_PR;
     END_IF;
 END_IF
-(*Check if a new value has been written in the structure variable copy it to the persistent variable*)
-IF NOT (IG.rVAC_SP = rVAC_SP)  THEN
+(*Change detection: a live tunable that differs from the last written value is
+  due for a write-back*)
+IF    NOT (IG.rVAC_SP = rVAC_SP)
+   OR NOT (IG.rPRO_SP = rPRO_SP)
+   OR NOT (IG.rHYS_PR = rHYS_PR) THEN
+    xWritebackPending := TRUE;
+END_IF
+
+(*Throttled write-back: adopt the live tunables as the store contents only once
+  tWriteback has elapsed with a change outstanding. A setpoint that changes or
+  oscillates every cycle therefore reaches the store at most once per interval,
+  instead of on every scan.*)
+tonWriteback(IN := xWritebackPending, PT := tWriteback);
+IF tonWriteback.Q THEN
     rVAC_SP := IG.rVAC_SP;
-END_IF;
-
-IF NOT (IG.rPRO_SP = rPRO_SP) THEN
-    rPRO_SP:= IG.rPRO_SP;
-END_IF;
-
-IF NOT (IG.rHYS_PR = rHYS_PR) THEN
-    rHYS_PR:= IG.rHYS_PR;
-END_IF;]]></ST>
+    rPRO_SP := IG.rPRO_SP;
+    rHYS_PR := IG.rHYS_PR;
+    xWritebackPending := FALSE;
+END_IF]]></ST>
       </Implementation>
     </Action>
     <Method Name="M_AutoOn" Id="{1d96f54d-bcda-48da-aa82-5381de88f995}">
