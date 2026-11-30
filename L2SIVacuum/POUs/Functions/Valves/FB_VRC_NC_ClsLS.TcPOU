@@ -3,8 +3,24 @@
   <POU Name="FB_VRC_NC_ClsLS" Id="{c8e0c1f7-5d63-4e08-9f94-8c1d7ca472c0}" SpecialFunc="None">
     <Declaration><![CDATA[(* This Function Block Implements Basic Functionality for ChemRIX NC valve, which has one NC LS mounting at Open position.
 Valve considers CLOSED when the LS is closed.
+Position evaluation, re-evaluated every scan from the closed limit switch (i_xClsLS) and the open command (q_xOPN_DO):
+    NOT i_xClsLS AND q_xOPN_DO          -> eState := OPEN
+    NOT i_xClsLS AND NOT q_xOPN_DO      -> eState := INVALID (LS released while not commanded open)
+    i_xClsLS AND NOT q_xOPN_DO          -> eState := CLOSED
+    i_xClsLS AND q_xOPN_DO              -> eState := INVALID (LS made while commanded open)
+    anything else                       -> eState := INVALID (default ELSE)
+Every combination assigns eState, so an inconsistent LS/command pair can no longer retain a stale position.
+An INVALID result is a live fault, not a diagnostic: it raises bErrorPresent with sErrorMessage
+'<sPath> Invalid Valve Position', and ACT_Logger reports 'Valve invalid position.' (Critical) on the state
+change. eState is published as POS_STATE (mbbi OPEN/CLOSED/MOVING/INVALID/OPEN_F).
+The RCC variant FB_VRC_NC_OPNLS (lcls-twincat-sample-delivery) evaluates the same four cases from its single
+normally-closed open-position LS (i_xClsLS = NOT i_xOpnLS) and reports the same faults.
 This function block is interloked by an input (i_xExtILK_OK). This is so developers can interface with custom
-interlocking logic outside this function block.*)
+interlocking logic outside this function block.
+HISTORY
+    2026-11-30 / Scirix Agent: documented the four-case position evaluation and the fault paths it drives,
+    to match FB_VRC_NC_OPNLS, where the missing INVALID cases were restored (audit finding
+    #lk3genbk0c3zj31vk5z4, task #558).*)
 (* Note Interlock Logic is External *)
 {attribute 'no_check'}
 FUNCTION_BLOCK FB_VRC_NC_ClsLS EXTENDS FB_Valve
