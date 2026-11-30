@@ -4,6 +4,8 @@
     <Declaration><![CDATA[(* This function block is created for interface devices between different PLC*)
 (* Not all the Variables in the original structure is required, just few signals *)
 (* The variable values are read via ADS using the symbol name*)
+(* The read is bounded by the inherited tAdsTimeout; its expiry counts as a failed request and sets bError*)
+(* History: 2026-11-30 - explicit ADS read timeout counted as a failure that sets bError.*)
 FUNCTION_BLOCK FB_TGCC_ADS Extends FB_ADS
 VAR_INPUT
     sNetId : String; //NetID of the Destination PLC controller
@@ -38,7 +40,7 @@ fb_Read_VG(
     sVarName:= CONCAT(sVarName,'.IG'),
     nDestAddr:= ADR(IG),
     nLen:= SIZEOF(IG),
-    tTimeout:= ,
+    tTimeout:= tAdsTimeout,
     eComMode:=eAdsComModeFastCom ,
     bBusy=> ,
     bError=> ,
@@ -54,9 +56,11 @@ fb_CheckWatchdog(
     nLastCnt=> );
 
 bError:= fb_Read_VG.bError OR fb_CheckWatchdog.bWatchdog;
+(*A read that does not answer within tAdsTimeout counts as a failed request*)
+bError:= bError OR M_AdsTimeout(bBusy:= fb_Read_VG.bBusy);
 tErrorPresent(CLK:=bError);
 
-IF (fb_Read_VG.bError OR fb_CheckWatchdog.bWatchdog) THEN
+IF bError THEN
 IG.xPRESS_OK := FALSE;
 END_IF;
 
@@ -68,6 +72,7 @@ ACT_Logger();]]></ST>
         <ST><![CDATA[IF tErrorPresent.Q THEN
  IF(fb_Read_VG.bError) THEN fbLogger(sMsg:='ADS Read Error', eSevr:=TcEventSeverity.Critical); END_IF;
  IF(fb_CheckWatchdog.bWatchdog) THEN fbLogger(sMsg:='ADS Watchdog Error', eSevr:=TcEventSeverity.Critical); END_IF;
+ IF(bAdsTimeOut) THEN fbLogger(sMsg:='ADS Read Timeout Error: no answer within tAdsTimeout', eSevr:=TcEventSeverity.Critical); END_IF;
 END_IF
 ]]></ST>
       </Implementation>
