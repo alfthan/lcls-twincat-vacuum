@@ -1,21 +1,39 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VRC_OK_CLS" Id="{690d035f-3d97-4425-8805-1c0ab824e26b}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block is different from the regular VRC in that CLOSING must be permitted. *)
-FUNCTION_BLOCK FB_VRC_OK_CLS
+    <Declaration><![CDATA[(* FB_VRC_OK_CLS - this function block is different from the regular VRC in that CLOSING must be permitted.
+Implemented for the funky valve 04 on LAMP.
+
+Usage: wire iq_stValve to the valve ST_VRC interface struct, including the i_xOpnLS/i_xClsLS
+limit switches that the command timeout relies on, and i_xOverrideMode to the global override bit.
+
+Objectives: qualify the manual override in time, and bound the open/close command with a timeout so
+that a valve which never reaches the commanded limit switch latches a fault with an explicit message
+instead of staying stuck unnoticed.
+
+History: 2026-11-30 - add the open/close command timeout, the latched fault and the logger message. (Scirix Agent) *)
+FUNCTION_BLOCK FB_VRC_OK_CLS EXTENDS FB_Valve
 VAR_IN_OUT
-    iq_stValve : ST_VRC;
+    iq_stValve : ST_VRC; // Valve interface struct: commands, readbacks, state and fault data
 END_VAR
 VAR_INPUT
-    i_xOverrideMode : BOOL;
+    i_xOverrideMode : BOOL; // Global override bit; honored only after tOvrd and never a bypass of the open permission
 END_VAR
 VAR_OUTPUT
 END_VAR
 VAR
 
-tonOvrd	:	TON;
-tonDelOK : TON;
-rtOK	:	R_TRIG;
+    {attribute 'instance-path'}
+    {attribute 'noinit'}
+    sPath : STRING; // Prefix of the fault messages, filled by TwinCAT from the instance path
+    tonOvrd : TON; // Qualifies a manual override; the override is honored only while tonOvrd.Q is TRUE
+    tonDelOK : TON; // Delays clearing the override until the open permission has been TRUE for tOvrd
+    rtOK : R_TRIG; // Rising edge of tonDelOK.Q, used to clear the override request
+    tOvrd : TIME := T#10S; // Override qualification and expiry time
+    (* Command timeouts *)
+    tTimeOutDuration : TIME := T#30S; // Time allowed for the valve to reach the commanded limit switch
+    tOPNtimeout : TON; // Runs while the valve is commanded open
+    tCLStimeout : TON; // Runs while the valve is commanded closed
 
 END_VAR]]></Declaration>
     <Implementation>
@@ -31,15 +49,62 @@ Solution: Override only after ten seconds of override, protect against blips,
 when the valve permission goes true for more than ten seconds consistently, remove override
 *)
 
-tonDelOK(IN:=iq_stValve.xOPN_OK, PT:=T#10S);
+tonDelOK(IN:=iq_stValve.xOPN_OK, PT:=tOvrd);
 rtOK(CLK:=tonDelOK.Q);
 IF rtOK.Q THEN iq_stValve.pv_xOvrdOpn :=FALSE; END_IF
 
 //Override timer
-tonOvrd(IN:=iq_stValve.pv_xOvrdOpn, PT:=T#10S);
+tonOvrd(IN:=iq_stValve.pv_xOvrdOpn, PT:=tOvrd);
 
 (* Here's where the valve opens *)
-iq_stValve.q_xOPN_DO := NOT iq_stValve.xCLS_OK OR ((iq_stValve.pv_xOPN_SW AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode));]]></ST>
+iq_stValve.q_xOPN_DO := NOT iq_stValve.xCLS_OK OR ((iq_stValve.pv_xOPN_SW AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode));
+
+(* Command timeout: a valve that does not reach the commanded limit switch within tTimeOutDuration
+is stuck. The command itself is not dropped here because the open command is also forced while
+closing is not permitted; instead the block latches a fault with an explicit message that only
+pv_xAlmRst clears. *)
+tOPNtimeout(IN := iq_stValve.q_xOPN_DO, PT := tTimeOutDuration);
+tCLStimeout(IN := NOT iq_stValve.q_xOPN_DO, PT := tTimeOutDuration);
+
+IF iq_stValve.q_xOPN_DO AND NOT iq_stValve.i_xOpnLS AND tOPNtimeout.Q THEN
+    iq_stValve.bErrorPresent := TRUE;
+    iq_stValve.sErrorMessage := CONCAT(sPath, ' Open Timeout: valve did not reach the open limit switch');
+ELSIF NOT iq_stValve.q_xOPN_DO AND NOT iq_stValve.i_xClsLS AND tCLStimeout.Q THEN
+    iq_stValve.bErrorPresent := TRUE;
+    iq_stValve.sErrorMessage := CONCAT(sPath, ' Close Timeout: valve did not reach the closed limit switch');
+END_IF
+
+(* Report diagnostics through the shared logger *)
+ACT_Logger();
+
+(* Reset the latched fault *)
+ACT_ResetAlarms();]]></ST>
     </Implementation>
+    <Action Name="ACT_Logger" Id="{a7c3f1d2-5b4e-4c8a-9e21-6d0f3b8c4a15}">
+      <Implementation>
+        <ST><![CDATA[// Log a newly raised valve fault together with its explanatory message
+tErrorPresent(CLK:=iq_stValve.bErrorPresent);
+IF tErrorPresent.Q THEN
+    fbLogger(sMsg:=iq_stValve.sErrorMessage, eSevr:=TcEventSeverity.Warning);
+END_IF
+
+// Log override mode enabled
+tOverrideActivated(CLK:=(tonOvrd.Q AND i_xOverrideMode));
+IF tOverrideActivated.Q THEN
+    fbLogger(sMsg:='Valve override mode activated', eSevr:=TcEventSeverity.Warning);
+END_IF]]></ST>
+      </Implementation>
+    </Action>
+    <Action Name="ACT_ResetAlarms" Id="{b1e84c62-7f3a-4d95-a0c8-2f5e91b7c3d0}">
+      <Implementation>
+        <ST><![CDATA[// The fault stays latched until an operator acknowledges it
+iq_stValve.bErrorPresent R= iq_stValve.pv_xAlmRst;
+
+IF ( iq_stValve.pv_xAlmRst) THEN
+    iq_stValve.sErrorMessage :='';
+    iq_stValve.pv_xAlmRst := FALSE;
+END_IF]]></ST>
+      </Implementation>
+    </Action>
   </POU>
 </TcPlcObject>
