@@ -8,6 +8,13 @@ IMG401-to-EP box interface because the EP boxes do not natively support the 5v I
 signals on the gauge.
 
 This function provides ILK and Set Point Protection for the hot Cathode.
+
+History
+    2026-11-30, plc-scirix agent (task #637): the mapped HV output q_xHV_DIS is
+    now initialised to, and driven on every scan to, the de-energised (HV off)
+    safe state unless HV is actively commanded and the gauge interlock is OK. It
+    is also forced to the safe state on the first scan of the task. Previously
+    the output was only soft-linked from IG.q_xHV_DIS inside the IO() action.
 *)
 
 FUNCTION_BLOCK FB_IMG401 EXTENDS FB_GaugeBase
@@ -32,7 +39,7 @@ VAR
     (*IOs to be linked*)
     /// Controls and I/Os
     i_iPRESS_R AT %I* :INT; // input Pressure // Link to analog Input
-    q_xHV_DIS AT %Q* : BOOL; // Enable High Voltage when True // 'TcLinkTo' (EP2624) ^Output
+    q_xHV_DIS AT %Q* : BOOL := FALSE; // TRUE = HV enabled, FALSE (de-energised) = HV off, which is the safe state // 'TcLinkTo' (EP2624) ^Output
     // only for EL and ES terminal
     i_xHV_ON AT %I*	: BOOL; //  True when High Voltage is on  // 'TcLinkTo' (EL1084) ^Input
 //	i_xDisc_Active AT %I* : BOOL;// Discharge Current Active // 'TcLinkTo' (EL1124) ^Input
@@ -65,6 +72,19 @@ IF (bInit) THEN
     bInit :=FALSE;
 END_IF
 tStartupTimer(PT:=T#3S);
+
+(* Fail-safe output state on the first scan.
+   The mapped HV output and the stored HV command are forced to the de-energised
+   (HV off) state, so the terminal can never start energised from instance data
+   left behind by an online change or from a command latched before the restart.
+   HV is only switched on afterwards by an explicit IG.xHV_SW request that has
+   passed the pressure protection and interlock checks below. *)
+fbGetCurTaskIdx();
+IF TwinCAT_SystemInfoVarList._TaskInfo[fbGetCurTaskIdx.index].FirstCycle THEN
+    IG.xHV_SW := FALSE;
+    IG.q_xHV_DIS := FALSE;
+    q_xHV_DIS := FALSE;
+END_IF
 
 (* 401 Logarithmic Output Conversion, factory default configuration
    EL3174, EL3174-xxxx iTermbits 30518, 10V
@@ -112,6 +132,14 @@ ELSE
     IG.xHV_SW := FALSE;
     IG.xILKOk := FALSE;
 END_IF
+
+(* Drive the mapped output.
+   The terminal output is written on every scan, so it is never left holding a
+   stale state: it is only energised while HV is actively commanded (IG.xHV_SW
+   accepted) and the gauge interlock is OK. On the first scan, on a pressure
+   protection trip, on a lost interlock and whenever HV is not commanded it is
+   de-energised, i.e. driven to the safe state. *)
+q_xHV_DIS := IG.q_xHV_DIS AND IG.xILKOk;
 
 (* Pressure gauge OK checks *)
 
@@ -238,7 +266,8 @@ IG.i_iPRESS_R:=	i_iPRESS_R;
 IG.i_xHV_ON:= i_xHV_ON;
 //IG.i_xDisc_Active:=i_xDisc_Active;
 (*soft link outputs*)
-q_xHV_DIS := IG.q_xHV_DIS;
+// q_xHV_DIS is driven in the main body, after the pressure protection and
+// interlock logic has decided, so the fail-safe gating cannot be bypassed here.
 
 IG.sPath := sPath;
 IG.iAutoOnTimer:= TIME_TO_INT(tRecover.PT);]]></ST>
