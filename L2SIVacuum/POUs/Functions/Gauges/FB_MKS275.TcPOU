@@ -4,6 +4,10 @@
     <Declaration><![CDATA[(* This function block is used to provide protection and automatic turn on of ion gauges,
  it also manages the turn on of the AT_VAC boolean, and checks to make sure the pressure is good *)
 (* For MKS 275 mini-convectron *)
+(* The externally supplied at-vacuum setpoint PG.rVAC_SP is validated against the MKS 275
+ physical span (rVAC_SP_MIN..rVAC_SP_MAX) before it is used in the AT_VAC permit: zero selects
+ rDefaultVAC_SP, and an out-of-range request is clamped for the comparison, logged as a
+ warning and rejects the AT_VAC permit so an unsafe setpoint cannot enable the gauge. *)
 {attribute 'no_check'}
 FUNCTION_BLOCK FB_MKS275 EXTENDS FB_GaugeBase
 VAR_IN_OUT
@@ -22,6 +26,10 @@ VAR
     V : REAL;
     iTermBits: UINT := 32767 ; // The terminal's maximum value in bits
     Vlowest: REAL := 10;
+    rVAC_SP_Raw: REAL; // Setpoint as requested, before span validation
+    rVAC_SP_Clamped: REAL; // Requested setpoint clamped into the MKS 275 span, used in the AT_VAC comparison
+    xVAC_SPOoR: BOOL; // TRUE when the requested setpoint is outside the MKS 275 span and is rejected
+    xVAC_SPOoRPrev: BOOL; // Previous xVAC_SPOoR, so a rejected request is reported once
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
 END_VAR
@@ -34,6 +42,9 @@ VAR CONSTANT
     rDisconnectedBoundary	:	REAL := 0.3;
     (*Default set point 50 mT*)
     rDefaultVAC_SP: REAL := 5E-2;
+    (* MKS 275 mini-convectron physical span, used to validate the externally supplied at-vacuum setpoint *)
+    rVAC_SP_MIN: REAL := 1E-4; // Lower span limit in Torr; below this the transducer is disconnected
+    rVAC_SP_MAX: REAL := 1000.0; // Upper span limit in Torr; transducer full scale
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block is used to provide protection and automatic turn on of ion gauges,
@@ -44,6 +55,18 @@ END_VAR]]></Declaration>
 IF PG.rVAC_SP = 0 THEN
     PG.rVAC_SP := rDefaultVAC_SP;
 END_IF
+
+(* Setpoint validation: rVAC_SP is supplied externally (EPICS) and it commands the
+ AT_VAC permit, so it is checked against the MKS 275 physical span before it is used.
+ A request outside the span is rejected - it is clamped for the comparison and the
+ AT_VAC permit is inhibited - and the rejection is reported once in the log. *)
+rVAC_SP_Raw := PG.rVAC_SP;
+xVAC_SPOoR := (rVAC_SP_Raw < rVAC_SP_MIN) OR (rVAC_SP_Raw > rVAC_SP_MAX);
+rVAC_SP_Clamped := LIMIT(rVAC_SP_MIN, rVAC_SP_Raw, rVAC_SP_MAX);
+IF xVAC_SPOoR AND NOT xVAC_SPOoRPrev AND PG.xLog THEN
+    fbLogger(sMsg:='Gauge VAC_SP outside MKS275 span (1E-4..1000 TORR) - rejected, AT_VAC inhibited.', eSevr:=TcEventSeverity.Warning);
+END_IF
+xVAC_SPOoRPrev := xVAC_SPOoR;
 
 (* Real-value calculation *)
 If (iTermBits=0) THEN iTermBits := 32767;END_IF
@@ -88,8 +111,8 @@ END_IF
 (* Pressure OK check *)
 PG.xPRESS_OK := (PG.rPRESS >= MinPressure);
 
-(* Setpoint evaluation *)
-PG.xAT_VAC := PG.xPRESS_OK AND (PG.rPRESS<=PG.rVAC_SP);
+(* Setpoint evaluation, using the span-validated setpoint *)
+PG.xAT_VAC := PG.xPRESS_OK AND NOT xVAC_SPOoR AND (PG.rPRESS<=rVAC_SP_Clamped);
 
 (*Logger*)
 ACT_Logger();
