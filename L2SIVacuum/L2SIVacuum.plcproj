@@ -504,6 +504,9 @@
     <Compile Include="POUs\Functions\Valves\Interfaces\ITF_Valve.TcIO">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="POUs\Sanitization\FB_ValueSanitizer.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="POUs\Serial drivers\LVDT\MacroSensors\FB_LVC4000Com.TcPOU">
       <SubType>Code</SubType>
     </Compile>
@@ -580,6 +583,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Valves\FB_VGC_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="UnitTests\Sanitization\FB_ValueSanitizer_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Valves\FB_VRC_Test.TcPOU">
