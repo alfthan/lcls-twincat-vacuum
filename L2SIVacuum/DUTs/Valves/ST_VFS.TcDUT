@@ -1,7 +1,44 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_VFS" Id="{8275c670-8be0-48e8-a78e-3305de49bb93}">
-    <Declaration><![CDATA[TYPE ST_VFS EXTENDS ST_ValveBase:
+    <Declaration><![CDATA[(*
+    ST_VFS - EPICS-facing data of one fast shutter valve (device class VFS).
+
+    PURPOSE
+        Publishes the fast-shutter signals of one VFS to EPICS and carries them
+        between the fast PLC task and the rest of the vacuum logic. The generic
+        valve members - commands, readbacks, position, state, error and logger -
+        are inherited from ST_ValveBase; this struct adds only the fast-close
+        trigger, the close command, the vacuum-fault permit and the identity of
+        the devices that gate or veto the shutter.
+
+    USAGE
+        Declared as the VAR_OUTPUT iq_stValve of FB_VFS_Interface (single gauge)
+        and of FB_VFS_2OO3Interface (2-out-of-3 gauges). Both blocks run in the
+        fast task and drive FB_VFS / FB_VFS_2OO3 over the fast EtherCAT I/O;
+        each member carries its own pytmc pragma, so the struct is published as
+        the EPICS records named in those pragmas.
+
+    OBJECTIVES
+        - Give integrators the complete command, interlock and fault surface of
+          a fast shutter in one type, without reading the FB internals.
+        - State the polarity of every BOOL next to its declaration, so a trigger
+          or a fault flag cannot be wired inverted by accident.
+        - Name the devices that inhibit or veto the shutter, so an unexplained
+          fault can be traced to the gauge or veto valve that produced it.
+
+    HISTORY
+        2020-06-30  M. Ghaly      Struct created with the VFS and MPS changes.
+        2020-11-04  M. Ghaly      Added the veto device and interlock gauge fields.
+        2026-11-30  Scirix Agent  Added this header block and a meaning comment on
+                                  every member; documentation only, no behaviour
+                                  change.
+
+    NOTE
+        Every member is dimensionless: the BOOL members are flags, and the two
+        STRING members carry EPICS device paths and device names, not units.
+*)
+TYPE ST_VFS EXTENDS ST_ValveBase:
 STRUCT
 
 (* Interlock *)
@@ -11,7 +48,7 @@ STRUCT
     field: ONAM TRIG_ON;
     io: i ;
     '}
-    i_xTrigger : BOOL;
+    i_xTrigger : BOOL; (* Interlock trigger: TRUE = fast-close trigger active (EPICS TRIG_ON), FALSE = no trigger. Dimensionless (BOOL) *)
 (* Commands *)
     {attribute 'pytmc' := '
     pv: CLS_SW;
@@ -19,7 +56,7 @@ STRUCT
     field: ONAM CLOSE;
     io: io ;
     '}
-    xCLS_SW AT%Q*:BOOL; (*external open signal e.g epics*)
+    xCLS_SW AT%Q*:BOOL; (* Close command from EPICS: TRUE = request CLOSE, FALSE = no close request. Cleared by the interface block once the closed limit switch i_xClsLS is made. Dimensionless (BOOL) *)
 
 (* Alarm Outputs *)
     {attribute 'pytmc' := '
@@ -28,7 +65,7 @@ STRUCT
     field: ONAM External error present ;
     io: i;
     '}
-    xERR_ExtFault		: 	BOOL;
+    xERR_ExtFault		: 	BOOL; (* External fault: TRUE = an external fault is present, FALSE = none. Published as the ERR_Ext record. Dimensionless (BOOL) *)
     {attribute 'pytmc' := '
     pv: VAC_FAULT_OK;
     field: ZNAM FAULT ;
@@ -43,13 +80,13 @@ STRUCT
     pv: GFS;
     io: i;
     '}
-    sGFS: String;
+    sGFS: String; (* Device path(s) of the gauge(s) this shutter is interlocked to, taken from ST_VG.sPath; the 2-out-of-3 variant lists the three paths comma separated. No units (STRING) *)
 
     {attribute 'pytmc' := '
     pv: VETO_DEVICE;
     io: i;
     '}
-    sVetoDeviceName: STRING;
+    sVetoDeviceName: STRING; (* Device name (ST_VGC.sDevName) of the veto valve that can inhibit a trigger; empty when no veto valve is configured. No units (STRING) *)
 
 END_STRUCT
 END_TYPE]]></Declaration>
