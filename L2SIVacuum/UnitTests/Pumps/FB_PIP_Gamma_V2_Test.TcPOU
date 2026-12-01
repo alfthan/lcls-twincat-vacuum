@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PIP_Gamma_V2_Test" Id="{D88C8C0C-289F-458B-A277-CA3B35A035A6}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test suite for FB_PIP_Gamma_V2.
+   Purpose: verify that a pump fault latches once set, that it is cleared only by the
+   dedicated i_xReset acknowledge input (and never while the fault cause is present),
+   and that the PRESS_OK validity flag is not forced TRUE outside pumpRUNNING.
+   Usage: instantiated by PRG_Test and run by TcUnit.RUN().
+   A single PLC scan is enough for each test: the function block under test is called
+   several times inside one scan, so each call is one evaluation of its logic.
+   History: 2026-12-01 - Created for audit finding 690 (latched faults, reset input).
+*)
+FUNCTION_BLOCK FB_PIP_Gamma_V2_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    fb_PIP_Gamma_V2 : FB_PIP_Gamma_V2; // Device under test
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_Startup();
+M_FaultLatch();
+M_Reset();]]></ST>
+    </Implementation>
+    <Method Name="M_Startup" Id="{B0BDB20F-FC4B-410F-AC37-8EDF76950382}">
+      <Declaration><![CDATA[(* Checks the healthy, non-running startup: with no HV feedback the pump is stopped,
+ and neither a fault nor a valid pressure may be reported.
+ The pressure AI is unmapped in the test, so the gauge reads its minimum value and the
+ PRESS_OK assertion is the regression guard for the assignment ('=' vs ':=') defect. *)
+METHOD M_Startup
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_V2_Startup');
+
+(* Run the function block once: inputs are unmapped, so there is no HV feedback *)
+fb_PIP_Gamma_V2(i_xReset := FALSE, stPump =>, q_IG => );
+
+AssertTrue(fb_PIP_Gamma_V2.stPump.eState = pumpSTOPPED, 'PIP V2: pump not reported stopped without HV feedback');
+AssertFalse(fb_PIP_Gamma_V2.stPump.xError, 'PIP V2: xError set without a fault');
+AssertFalse(fb_PIP_Gamma_V2.q_IG.xPRESS_OK, 'PIP V2: PRESS_OK TRUE while the pump is not running');
+
+TEST_FINISHED_NAMED('PIP_V2_Startup');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_FaultLatch" Id="{4B1C8F0E-2E30-4A4F-9C1B-5E3E7D6A9F21}">
+      <Declaration><![CDATA[(* Checks that a detected fault is latched and cannot be acknowledged while the
+ fault cause is still present. The fault is injected through M_UpdateFault because the
+ pressure/HV inputs are hardware inputs that a unit test cannot drive. *)
+METHOD M_FaultLatch
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_V2_Fault_Latch');
+
+(* Inject a detected fault, then evaluate the function block once *)
+fb_PIP_Gamma_V2.M_UpdateFault(xFaultDetected := TRUE, xFaultCondition := FALSE, xAck := FALSE);
+fb_PIP_Gamma_V2(i_xReset := FALSE, stPump =>, q_IG => );
+
+AssertTrue(fb_PIP_Gamma_V2.stPump.eState = pumpFAULT, 'PIP V2: detected fault not latched');
+AssertTrue(fb_PIP_Gamma_V2.stPump.xError, 'PIP V2: xError not set for a latched fault');
+AssertFalse(fb_PIP_Gamma_V2.q_IG.xPRESS_OK, 'PIP V2: PRESS_OK TRUE in a fault');
+
+TEST_FINISHED_NAMED('PIP_V2_Fault_Latch');
+
+(* The fault must survive further scans even though the cause has gone away *)
+TEST('PIP_V2_Fault_Holds');
+
+fb_PIP_Gamma_V2(i_xReset := FALSE, stPump =>, q_IG => );
+
+AssertTrue(fb_PIP_Gamma_V2.stPump.eState = pumpFAULT, 'PIP V2: fault cleared without an acknowledge');
+AssertTrue(fb_PIP_Gamma_V2.stPump.xError, 'PIP V2: xError cleared without an acknowledge');
+
+TEST_FINISHED_NAMED('PIP_V2_Fault_Holds');
+
+(* An acknowledge is refused while the fault cause is still present *)
+TEST('PIP_V2_Reset_Blocked');
+
+fb_PIP_Gamma_V2.M_UpdateFault(xFaultDetected := FALSE, xFaultCondition := TRUE, xAck := TRUE);
+fb_PIP_Gamma_V2(i_xReset := FALSE, stPump =>, q_IG => );
+
+AssertTrue(fb_PIP_Gamma_V2.stPump.eState = pumpFAULT, 'PIP V2: fault reset while the fault cause was still present');
+
+TEST_FINISHED_NAMED('PIP_V2_Reset_Blocked');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Reset" Id="{9E42A6D4-71C5-4C8E-B3F0-2D6A8C4F1B77}">
+      <Declaration><![CDATA[(* Checks that the dedicated acknowledge/reset input clears a latched fault once the
+ fault cause is gone, and that the pump then reports a clean, non-running state. *)
+METHOD M_Reset
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_V2_Reset_Clears');
+
+(* Acknowledge: drive i_xReset TRUE for one evaluation, then release it *)
+fb_PIP_Gamma_V2(i_xReset := TRUE, stPump =>, q_IG => );
+fb_PIP_Gamma_V2(i_xReset := FALSE, stPump =>, q_IG => );
+
+AssertTrue(fb_PIP_Gamma_V2.stPump.eState = pumpSTOPPED, 'PIP V2: acknowledged fault not cleared');
+AssertFalse(fb_PIP_Gamma_V2.stPump.xError, 'PIP V2: xError still set after an acknowledge');
+AssertFalse(fb_PIP_Gamma_V2.q_IG.xPRESS_OK, 'PIP V2: PRESS_OK TRUE after the fault cleared');
+
+TEST_FINISHED_NAMED('PIP_V2_Reset_Clears');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

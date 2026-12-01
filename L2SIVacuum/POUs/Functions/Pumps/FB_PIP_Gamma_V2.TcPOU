@@ -1,10 +1,24 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_Gamma_V2" Id="{c44c54fb-9e29-48ca-a1a0-2686fc622f82}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a Gamma QPCe controller. *)
+    <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a Gamma QPCe controller.
+   Purpose: report the Gamma ion pump state and its gauge pressure to the vacuum system.
+   Usage: call it every scan from a device POU and drive i_xReset to acknowledge a fault.
+   Objectives: a pump fault latches once detected and clears only on i_xReset, and the
+   PRESS_OK validity flag is TRUE only while the pump is actually running.
+   History: 2026-12-01 - Latch pumpFAULT until i_xReset acknowledges it and fix the
+            PRESS_OK comparison that forced the flag TRUE in a fault (audit finding 690).
+*)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_Gamma_V2 Extends FB_Pump
 VAR_INPUT
+    {attribute 'pytmc' := '
+    pv: Fault_Reset
+    field: ZNAM FALSE;
+    field: ONAM RESET;
+    io: io;
+    '}
+    i_xReset : BOOL; // Rising edge acknowledges (clears) a latched pump fault
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := '
@@ -31,6 +45,11 @@ VAR
     fbGetCurTaskIdx  : GETCURTASKINDEX;
     fbWritePersistentData           : WritePersistentData;
 
+    // Fault latching
+    rtReset                 : R_TRIG; // Rising edge of i_xReset acknowledges a latched fault
+    xPressureFaultCondition : BOOL;   // Live fault cause: HV on with pressure at the readable minimum
+    xPumpFaultLatched       : BOOL;   // Latched pump fault, cleared only by i_xReset
+
 END_VAR
 VAR CONSTANT
     rMaxPressure : REAL :=1E-4; // Default protection setpoint as per the gamma QPCe manual
@@ -42,19 +61,26 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[(*Pump STATE*)
-tPumpErrorTimeout(IN:=(q_IG.rPRESS <= rMinPressure AND stPump.i_xHV_DI));
+(* Live fault cause: HV on while the gauge reads at or below its minimum readable
+  pressure means the pump is not pumping. Timed to ride out noise. *)
+xPressureFaultCondition := (q_IG.rPRESS <= rMinPressure AND stPump.i_xHV_DI);
+tPumpErrorTimeout(IN:= xPressureFaultCondition);
 
-IF q_IG.rPRESS <= rMinPressure AND stPump.i_xHV_DI THEN
-    IF tPumpErrorTimeout.Q THEN
-        stPump.eState := pumpFAULT;
-        tPumpErrorTimeout(IN:=FALSE);
-    END_IF
-ELSIF q_IG.rPRESS <= rMinPressure AND NOT stPump.i_xHV_DI THEN
-    stPump.eState := pumpSTOPPED;
+(* Latch the fault and honour the acknowledge/reset input *)
+M_UpdateFault(xFaultDetected := tPumpErrorTimeout.Q,
+              xFaultCondition := xPressureFaultCondition,
+              xAck := i_xReset);
+IF tPumpErrorTimeout.Q THEN
+    tPumpErrorTimeout(IN:=FALSE);
+END_IF
+
+(* The latched fault dominates the reported state *)
+IF xPumpFaultLatched THEN
+    stPump.eState := pumpFAULT;
 ELSIF stPump.i_xHV_DI THEN
     stPump.eState := pumpRUNNING;
 ELSE
-    stPump.eState := pumpFAULT;
+    stPump.eState := pumpSTOPPED;
 END_IF
 
 (*Update output gauge values*)
@@ -100,7 +126,7 @@ END_IF
 q_IG.rPRESS := rPRESS;
 stPump.rPRESS := rPRESS;
 
-IF stPump.eState := pumpRUNNING THEN
+IF stPump.eState = pumpRUNNING THEN
     q_IG.xPRESS_OK := TRUE;
 ELSE
     q_IG.xPRESS_OK := FALSE;
@@ -122,5 +148,36 @@ stPump.i_xHV_DI:=	i_xSP_DI;
  This^.stPump.sPath:= sPath;]]></ST>
       </Implementation>
     </Action>
+    <Method Name="M_UpdateFault" Id="{125AC910-6B32-4B40-93A6-24DDB5DFA135}">
+      <Declaration><![CDATA[(* Latches a detected pump fault and honours the acknowledge/reset input.
+ The fault is set as soon as xFaultDetected is TRUE and is cleared only when xAck rises
+ while the fault cause (xFaultCondition) has gone away, so a live fault cannot be reset away.
+ Called every scan from the body; the unit test calls it directly to inject a fault. *)
+METHOD M_UpdateFault
+VAR_INPUT
+    xFaultDetected  : BOOL; // TRUE when a fault has just been detected (timed condition)
+    xFaultCondition : BOOL; // Live fault cause; must be FALSE before a fault may be acknowledged
+    xAck            : BOOL; // Rising edge acknowledges (clears) the latched fault
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Faults latch: once set, the fault stays set until it is acknowledged *)
+IF xFaultDetected THEN
+    xPumpFaultLatched := TRUE;
+END_IF
+
+(* Acknowledge/reset: a rising edge of xAck clears the latched fault, but only once
+  the fault cause has gone away *)
+rtReset(CLK:= xAck);
+IF rtReset.Q AND xPumpFaultLatched THEN
+    IF xFaultCondition THEN
+        fbLogger(sMsg:='Pump fault reset ignored: fault condition is still present.', eSevr:=TcEventSeverity.Warning);
+    ELSE
+        xPumpFaultLatched := FALSE;
+        fbLogger(sMsg:='Pump fault acknowledged.', eSevr:=TcEventSeverity.Info);
+    END_IF
+END_IF]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>
