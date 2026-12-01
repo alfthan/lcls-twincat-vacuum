@@ -39,7 +39,7 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMin := 50,
     wMax := 150,
     q_xRejected => xRejected);
-AssertEquals_INT(120, WORD_TO_INT(wClamped), 'in-span setpoint frequency was modified');
+AssertEquals(120, WORD_TO_INT(wClamped), 'in-span setpoint frequency was modified');
 AssertFalse(xRejected, 'in-span setpoint frequency was rejected');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_InSpan');
 
@@ -50,14 +50,14 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMin := 50,
     wMax := 150,
     q_xRejected => xRejected);
-AssertEquals_INT(150, WORD_TO_INT(wClamped), 'upper bound setpoint frequency was modified');
+AssertEquals(150, WORD_TO_INT(wClamped), 'upper bound setpoint frequency was modified');
 AssertFalse(xRejected, 'upper bound setpoint frequency was rejected');
 wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wRequested := 50,
     wMin := 50,
     wMax := 150,
     q_xRejected => xRejected);
-AssertEquals_INT(50, WORD_TO_INT(wClamped), 'lower bound setpoint frequency was modified');
+AssertEquals(50, WORD_TO_INT(wClamped), 'lower bound setpoint frequency was modified');
 AssertFalse(xRejected, 'lower bound setpoint frequency was rejected');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_AtBounds');
 
@@ -68,7 +68,7 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMin := 50,
     wMax := 150,
     q_xRejected => xRejected);
-AssertEquals_INT(150, WORD_TO_INT(wClamped), 'above-max setpoint frequency was not clamped to P18');
+AssertEquals(150, WORD_TO_INT(wClamped), 'above-max setpoint frequency was not clamped to P18');
 AssertFalse(xRejected, 'above-max setpoint frequency was rejected instead of clamped');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_AboveMax');
 
@@ -79,7 +79,7 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMin := 50,
     wMax := 150,
     q_xRejected => xRejected);
-AssertEquals_INT(50, WORD_TO_INT(wClamped), 'below-min setpoint frequency was not clamped to P19');
+AssertEquals(50, WORD_TO_INT(wClamped), 'below-min setpoint frequency was not clamped to P19');
 AssertFalse(xRejected, 'below-min setpoint frequency was rejected instead of clamped');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_BelowMin');
 
@@ -92,7 +92,7 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMax := 50,
     q_xRejected => xRejected);
 AssertTrue(xRejected, 'inverted span did not reject the setpoint frequency');
-AssertEquals_INT(150, WORD_TO_INT(wClamped), 'inverted span did not report the lower bound');
+AssertEquals(150, WORD_TO_INT(wClamped), 'inverted span did not report the lower bound');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_InvertedSpan');
 
 (* The vendor span of the WORD parameter P24 starts at 0 Hz *)
@@ -102,7 +102,7 @@ wClamped := fb_TD400Driver.M_ClampSetpointFreq(
     wMin := gc_wMinSetpointFreqP24,
     wMax := gc_wMaxSetpointFreqP24,
     q_xRejected => xRejected);
-AssertEquals_INT(0, WORD_TO_INT(wClamped), 'vendor span lower end was modified');
+AssertEquals(0, WORD_TO_INT(wClamped), 'vendor span lower end was modified');
 AssertFalse(xRejected, 'vendor span lower end was rejected');
 TEST_FINISHED_NAMED('TD400_SetpointFreq_VendorSpan');]]></ST>
       </Implementation>
