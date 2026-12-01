@@ -8,6 +8,15 @@ IMG401-to-EP box interface because the EP boxes do not natively support the 5v I
 signals on the gauge.
 
 This function provides ILK and Set Point Protection for the hot Cathode.
+
+Persistent tunables (the VAC/PRO setpoints and the hysteresis band) plus the auto-recovery
+flags are restored from the persistent store on the first PLC scan. They are written back only
+when a value differs from the last-written cache AND the write throttle interval has elapsed,
+so editing a setpoint cannot re-write the persistent memory on every edit.
+
+History:
+2026-12-01  Audit remediation (finding #1494): persistent write-back guarded by a dedicated
+            throttle timer and a last-written cache; a pressure-state change no longer triggers it.
 *)
 
 FUNCTION_BLOCK FB_IMG401 EXTENDS FB_GaugeBase
@@ -37,6 +46,14 @@ VAR
     i_xHV_ON AT %I*	: BOOL; //  True when High Voltage is on  // 'TcLinkTo' (EL1084) ^Input
 //	i_xDisc_Active AT %I* : BOOL;// Discharge Current Active // 'TcLinkTo' (EL1124) ^Input
     binit:BOOL:=TRUE;
+    (*Throttled persistent write-back*)
+    tPersistWrite  : TON;   // Write-back throttle: runs while a change is pending, Q once tPersistInterval elapsed
+    bPersistDirty  : BOOL;  // TRUE while a tunable differs from the last-written cache and a write-back is pending
+    rVAC_SPWritten : REAL;  // Last-written cache - IG.rVAC_SP value handed to the persistent store
+    rPRO_SPWritten : REAL;  // Last-written cache - IG.rPRO_SP value handed to the persistent store
+    rHYS_PRWritten : REAL;  // Last-written cache - IG.rHYS_PR value handed to the persistent store
+    bAutoOnWritten : BOOL;  // Last-written cache - IG.xAutoOn / bAutoRecover value handed to the store
+    bWasOnWritten  : BOOL;  // Last-written cache - bWasOn (gauge was on) value handed to the store
 END_VAR
 
 VAR CONSTANT
@@ -48,6 +65,7 @@ VAR CONSTANT
     rMinPressure: REAL := 1E-10;
     cDefaultPressure : REAL := 0;
     rDeadband : REAL :=1.0;
+    tPersistInterval : TIME := T#10S; // Minimum interval between two persistent-store write-backs
 END_VAR
 
 VAR PERSISTENT
@@ -167,7 +185,7 @@ IF (IG.xLog) THEN
                 fbLogger(sMsg:='Gauge starting.', eSevr:=TcEventSeverity.Info);
           END_CASE
           ePrevState := IG.eState;
-          stateTimer.IN := TRUE;
+          //Persistent write-back is throttled in ACT_Persistent, not armed from the state timer
       END_IF
 END_IF
 
@@ -177,9 +195,14 @@ END_IF
     </Action>
     <Action Name="ACT_Persistent" Id="{19b99cce-686e-4553-a919-0f2d44f7d372}">
       <Implementation>
-        <ST><![CDATA[(*On first PLC pass, load the persistent value into the structrue variable*)
+        <ST><![CDATA[(*Persistent tunables: the VAC/PRO setpoints, the hysteresis band and the auto-recovery flags.
+  First scan: the stored values are loaded into the interface structure and the last-written
+  cache is seeded with them. Afterwards a change is only latched as pending and the persistent
+  store is re-written after the tPersistInterval throttle, never on every detected change.*)
+
+(*On first PLC pass, load the persistent value into the structrue variable*)
 IF (SUPER^.bRestorePersistentData) THEN
-    SUPER^.bRestorePersistentData	:= FALSE;
+    SUPER^.bRestorePersistentData := FALSE;
     IF ( rVAC_SP <> 0) THEN
         IG.rVAC_SP := rVAC_SP;
     END_IF;
@@ -192,29 +215,64 @@ IF (SUPER^.bRestorePersistentData) THEN
     IF ( bAutoRecoverWrite) THEN
         IG.xAutoOn := bAutoRecover;
     END_IF;
+    (*Seed the last-written cache with the restored values so they are not seen as a change*)
+    rVAC_SPWritten := rVAC_SP;
+    rPRO_SPWritten := rPRO_SP;
+    rHYS_PRWritten := rHYS_PR;
+    bAutoOnWritten := bAutoRecover;
+    bWasOnWritten  := bWasOn;
 END_IF
-(*Check if a new value has been written in the structure variable copy it to the persistent variable*)
-IF NOT (IG.rVAC_SP = rVAC_SP)  THEN
-    rVAC_SP := IG.rVAC_SP;
-END_IF;
 
-IF NOT (IG.rPRO_SP = rPRO_SP) THEN
-    rPRO_SP:= IG.rPRO_SP;
-END_IF;
-
-IF NOT (IG.rHYS_PR = rHYS_PR) THEN
-    rHYS_PR:= IG.rHYS_PR;
-END_IF;
-
+(*Keep the in-memory persistent copy of the auto-recovery flag in step with the structure*)
 IF NOT(bAutoRecoverWrite) OR NOT (bAutoRecover = IG.xAutoOn) THEN
     bAutoRecover := IG.xAutoOn;
     bAutoRecoverWrite := TRUE;
+END_IF
+
+(*Change detection: compare against the last-written cache, not against the store*)
+IF NOT (IG.rVAC_SP = rVAC_SPWritten) THEN
+    bPersistDirty := TRUE;
 END_IF;
-stateTimer(PT:=T#10S);
-IF (stateTimer.Q) THEN
-    bWasOn := (IG.eState >=Valid );
-    stateTimer.IN := FALSE;
-    fbWritePersistentData(NETID:='', PORT:=851, START:=TRUE, TMOUT:=T#1s );
+IF NOT (IG.rPRO_SP = rPRO_SPWritten) THEN
+    bPersistDirty := TRUE;
+END_IF;
+IF NOT (IG.rHYS_PR = rHYS_PRWritten) THEN
+    bPersistDirty := TRUE;
+END_IF;
+IF NOT (IG.xAutoOn = bAutoOnWritten) THEN
+    bPersistDirty := TRUE;
+END_IF;
+IF ((IG.eState >= Valid) <> bWasOnWritten) THEN
+    bPersistDirty := TRUE;
+END_IF;
+
+(*Throttled write-back: the timer only runs while a change is pending, so consecutive edits
+  inside tPersistInterval are batched into a single write. The timer is reset in the same scan the
+  write is issued, so the store is never re-written before a full throttle interval has elapsed.*)
+IF (bPersistDirty) THEN
+    tPersistWrite(IN := TRUE, PT := tPersistInterval);
+    IF (tPersistWrite.Q) THEN
+        (*Refresh the persistent copy of what is about to be stored*)
+        rVAC_SP := IG.rVAC_SP;
+        rPRO_SP := IG.rPRO_SP;
+        rHYS_PR := IG.rHYS_PR;
+        bAutoRecover := IG.xAutoOn;
+        bAutoRecoverWrite := TRUE;
+        bWasOn := (IG.eState >= Valid);
+        (*Remember the values just written - this is the last-written cache*)
+        rVAC_SPWritten := rVAC_SP;
+        rPRO_SPWritten := rPRO_SP;
+        rHYS_PRWritten := rHYS_PR;
+        bAutoOnWritten := bAutoRecover;
+        bWasOnWritten  := bWasOn;
+        bPersistDirty := FALSE;
+        fbWritePersistentData(NETID:='', PORT:=851, START:=TRUE, TMOUT:=T#1s );
+        (*Restart the throttle interval: the next change waits a full tPersistInterval*)
+        tPersistWrite(IN := FALSE, PT := tPersistInterval);
+    END_IF;
+ELSE
+    (*No change pending - keep the throttle timer reset*)
+    tPersistWrite(IN := FALSE, PT := tPersistInterval);
 END_IF;]]></ST>
       </Implementation>
     </Action>
