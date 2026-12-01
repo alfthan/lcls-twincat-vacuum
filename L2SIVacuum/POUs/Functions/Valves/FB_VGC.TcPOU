@@ -23,7 +23,7 @@ VAR_INPUT
     pv: Dis_DPIlk
     '}
     i_xDis_DPIlk : BOOL := FALSE;  (* Set to true when calling the function to disable the differential pressure interlock *)
-    i_xPMPS_OK:	BOOL	; (*Set to True To switch off the bptm and PMPS Arbiter*)
+    i_xPMPS_OK:	BOOL	; (*Set to True To switch off the fbBptm and PMPS Arbiter*)
     {attribute 'pytmc' := '
     pv: EPS_OK
     '}
@@ -65,7 +65,7 @@ VAR
     bMoving : BOOL;
     bDone :BOOL;
     tBPTMtimeout:TON;
-    bptm: BeamParameterTransitionManager;
+    fbBptm: BeamParameterTransitionManager;
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when the valve is not in open state',
         i_TypeCode := 16#1010);
@@ -318,7 +318,7 @@ IF NOT(i_xPMPS_OK) THEN
     ACT_PMPS();
 END_IF
 (*when interlock is lost the Valve closes regardless of the status of the PMPS and EPS*)
-xPMPS_OK := i_xPMPS_OK OR (bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
+xPMPS_OK := i_xPMPS_OK OR (fbBptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
 IF NOT (iq_stValve.xOPN_OK) THEN
     iq_stValve.pv_xOPN_SW:= FALSE; // Reset switch after inlk is lost
     iq_stValve.q_xOPN_DO := (iq_stValve.pv_xOPN_SW  AND iq_stValve.xOPN_OK) OR (tonOvrd.Q AND i_xOverrideMode);
@@ -487,10 +487,10 @@ END_IF;]]></ST>
         <ST><![CDATA[bMoving := (iq_stValve.pv_xOPN_SW AND iq_stValve.i_xClsLS) XOR (NOT iq_stValve.pv_xOPN_SW AND i_xOpnLS);
 bDone := (iq_stValve.pv_xOPN_SW AND iq_stValve.i_xOpnLS) XOR (NOT iq_stValve.pv_xOPN_SW AND i_xClsLS);
 If (i_xIsAperture ) OR (iq_stValve.pv_xOPN_SW )THEN
-    bptm.i_stRequestedAssertion := PMPS_GVL.cstFullBeam;
-ELSE  bptm.i_stRequestedAssertion := PMPS_GVL.cst0RateBeam;
+    fbBptm.i_stRequestedAssertion := PMPS_GVL.cstFullBeam;
+ELSE  fbBptm.i_stRequestedAssertion := PMPS_GVL.cst0RateBeam;
 END_IF
-bptm(fbArbiter:=fbArbiter,
+fbBptm(fbArbiter:=fbArbiter,
     i_sDeviceName:=i_sDevName,
      i_TransitionAssertionID:=i_nTransitionRootID+2,
      i_stTransitionAssertion:=PMPS_GVL.cst0RateBeam,
@@ -501,13 +501,13 @@ bptm(fbArbiter:=fbArbiter,
      stCurrentBeamParameters:=PMPS_GVL.stCurrentBeamParameters,
      q_xTransitionAuthorized=>);
 // Timeout
-tBPTMtimeout(IN:= bMoving AND NOT bptm.q_xTransitionAuthorized , PT:=T#1S);
-//xPMPS_OK := bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q;
+tBPTMtimeout(IN:= bMoving AND NOT fbBptm.q_xTransitionAuthorized , PT:=T#1S);
+//xPMPS_OK := fbBptm.q_xTransitionAuthorized OR tBPTMtimeout.Q;
 
 //Timeout and clear request
 IF (tBPTMtimeout.Q) THEN
-    fbArbiter.RemoveRequest(bptm.i_TransitionAssertionID);
-    fbArbiter.RemoveRequest(bptm.i_nRequestedAssertionID);
+    fbArbiter.RemoveRequest(fbBptm.i_TransitionAssertionID);
+    fbArbiter.RemoveRequest(fbBptm.i_nRequestedAssertionID);
 END_IF]]></ST>
       </Implementation>
     </Action>

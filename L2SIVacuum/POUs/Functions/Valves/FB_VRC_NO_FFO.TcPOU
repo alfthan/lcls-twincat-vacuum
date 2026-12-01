@@ -8,7 +8,7 @@ VAR_IN_OUT
     fbArbiter: FB_Arbiter();
 END_VAR
 VAR_INPUT
-    i_xPMPS_OK:	BOOL	; (*Set to True To switch off the bptm and PMPS Arbiter*)
+    i_xPMPS_OK:	BOOL	; (*Set to True To switch off the fbBptm and PMPS Arbiter*)
     i_xIsAperture:BOOL :=FALSE; // Set tp True if this is an Aperture Valve, the MPS Fault will trip only when moving.
     i_sDevName : T_MaxString :=  'VRC_NO_FFO'; // Device name for diagnostic
     i_nTransitionRootID: UDINT; //A unique transition Root ID that is equal to or greater than 1000i_xIsAperture:BOOL :=FALSE; // Set tp True if this is an Aperture Valve, the MPS Fault will trip only when moving.
@@ -22,7 +22,7 @@ VAR
     bMoving : BOOL;
     bDone :BOOL;
     tBPTMtimeout:TON;
-    bptm: BeamParameterTransitionManager;
+    fbBptm: BeamParameterTransitionManager;
     FFO    :    FB_FastFault :=(
         i_DevName := 'VRC_NO_FFO',
         i_Desc := 'Fault occurs when the valve is not in safe state',
@@ -122,7 +122,7 @@ IF NOT(i_xPMPS_OK) THEN
     ACT_PMPS();
 END_IF
 (*when interlock is lost the Valve closes regardless of the status of the PMPS and EPS*)
-xPMPS_OK := i_xPMPS_OK OR (bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
+xPMPS_OK := i_xPMPS_OK OR (fbBptm.q_xTransitionAuthorized OR tBPTMtimeout.Q);
 IF NOT (iq_stValve.xCLS_OK) THEN
     iq_stValve.pv_xCLS_SW:= FALSE; // Reset switch after inlk is lost
     iq_stValve.q_xCLS_DO := (iq_stValve.pv_xCLS_SW  AND iq_stValve.xCLS_OK) OR (tonOvrd.Q AND i_xOverrideMode);
@@ -167,10 +167,10 @@ iq_stValve.q_xCLS_DO:= q_xCLS_DO;
         <ST><![CDATA[bMoving := (iq_stValve.pv_xCLS_SW AND NOT iq_stValve.i_xClsLS) XOR (NOT iq_stValve.pv_xCLS_SW AND NOT i_xOpnLS);
 bDone := (NOT iq_stValve.pv_xCLS_SW AND iq_stValve.i_xOpnLS) XOR ( iq_stValve.pv_xCLS_SW AND i_xClsLS);
 If (i_xIsAperture ) OR NOT (iq_stValve.pv_xCLS_SW )THEN
-    bptm.i_stRequestedAssertion := PMPS_GVL.cstFullBeam;
-ELSE  bptm.i_stRequestedAssertion := PMPS_GVL.cst0RateBeam;
+    fbBptm.i_stRequestedAssertion := PMPS_GVL.cstFullBeam;
+ELSE  fbBptm.i_stRequestedAssertion := PMPS_GVL.cst0RateBeam;
 END_IF
-bptm(fbArbiter:=fbArbiter,
+fbBptm(fbArbiter:=fbArbiter,
      i_TransitionAssertionID:=i_nTransitionRootID+2,
      i_stTransitionAssertion:=PMPS_GVL.cst0RateBeam,
      i_nRequestedAssertionID:=i_nTransitionRootID+ BOOL_TO_UDINT(NOT iq_stValve.pv_xCLS_SW),
@@ -181,13 +181,13 @@ bptm(fbArbiter:=fbArbiter,
      i_sDeviceName:=i_sDevName,
      q_xTransitionAuthorized=>);
 // Timeout
-tBPTMtimeout(IN:= bMoving AND NOT bptm.q_xTransitionAuthorized , PT:=T#1S);
-//xPMPS_OK := bptm.q_xTransitionAuthorized OR tBPTMtimeout.Q;
+tBPTMtimeout(IN:= bMoving AND NOT fbBptm.q_xTransitionAuthorized , PT:=T#1S);
+//xPMPS_OK := fbBptm.q_xTransitionAuthorized OR tBPTMtimeout.Q;
 
 //Timeout and clear request
 IF (tBPTMtimeout.Q) THEN
-    fbArbiter.RemoveRequest(bptm.i_TransitionAssertionID);
-    fbArbiter.RemoveRequest(bptm.i_nRequestedAssertionID);
+    fbArbiter.RemoveRequest(fbBptm.i_TransitionAssertionID);
+    fbArbiter.RemoveRequest(fbBptm.i_nRequestedAssertionID);
 END_IF]]></ST>
       </Implementation>
     </Action>
