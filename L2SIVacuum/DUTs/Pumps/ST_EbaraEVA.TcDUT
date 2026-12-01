@@ -15,14 +15,14 @@ STRUCT
     field: ONAM TRUE;
     io: io;
     '}
-    q_xRemote	:	BOOL;
+    q_xRemote	:	BOOL; //Remote/Local control command to the pump; TRUE = remote control
     {attribute 'pytmc' := '
     pv: ALARM_OK;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-    i_xAlarmOK	:	BOOL;
+    i_xAlarmOK	:	BOOL; //Alarm readback, normally closed; TRUE = no alarm
 
     {attribute 'pytmc' := '
     pv: RUN_DI;
@@ -30,7 +30,7 @@ STRUCT
     field: ONAM TRUE;
     io: i
     '}
-    i_xIsRun		:	BOOL;
+    i_xIsRun		:	BOOL; //Run status readback; TRUE = pump running
 
 
     {attribute 'pytmc' := '
