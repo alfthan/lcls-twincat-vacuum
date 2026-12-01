@@ -63,7 +63,11 @@ STRUCT
     field: ONAM OK ;
     io: i ;
     '}
-    xEXT_OK	:	BOOL := FALSE;	(* External interlock for custom interlocking in addition to regular DP ilk, this must be set true, or the interlock condition before calling the FB_VGC *)
+    xEXT_OK	:	BOOL := FALSE;	(* External interlock permit (EXT_ILK_OK PV). Published by the valve FB from its external interlock input:
+       FB_VGC and FB_VGC_2S report i_xExt_OK, which is combined with the DP ilk in xOPN_OK; the
+       no-DP-interlock valves (FB_VRC, FB_VRC_EBD, FB_VRC_NC_ClsLS, FB_VRC_DA, FB_VRC_NO) report
+       their external interlock input: the open interlock for FB_VRC_DA and the close interlock for
+       FB_VRC_NO. Set it TRUE at the caller when no external interlock is required. *)
 
 
     {attribute 'pytmc' := '
@@ -72,7 +76,11 @@ STRUCT
     field: ONAM OPN ILK OK ;
     io: i;
      '}
-    xOPN_OK	:	BOOL;	(* Final SUM of DP_OK and EXT_OK, needed because it allows the DP ilk to be switched off, see FB_VGC.Dis_DPIlk *)
+    xOPN_OK	:	BOOL;	(* Open permission the valve FB uses to command the valve open. FB_VGC and FB_VGC_2S set it from
+       EXT_OK and the differential pressure / at-vacuum ilk, so the DP term can be dropped with
+       i_xDis_DPIlk. Valves without a DP interlock have no DP_OK term and set it to EXT_OK alone
+       (FB_VRC, FB_VRC_EBD, FB_VRC_NC_ClsLS, FB_VRC_DA); FB_VRC_NO has no open interlock at all and
+       keeps it TRUE, because only closing is interlocked. *)
 
 (* States *)
 {attribute 'pytmc' := '

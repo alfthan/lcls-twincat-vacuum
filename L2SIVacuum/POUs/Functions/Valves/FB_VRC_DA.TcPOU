@@ -97,6 +97,14 @@ END_IF
 //Override timer
 tonOvrd(IN:=(iq_stValve.pv_xOvrdOpn OR iq_stValve.pv_xOvrdCls), PT:=tOvrd);
 
+(* Publish the external interlock permits in the base struct.
+   This valve has no differential pressure interlock, so - like the rest of the
+   no-DP-interlock valve family (FB_VRC, FB_VRC_EBD, FB_VRC_NC_ClsLS) - the open
+   external interlock is EXT_OK and the open permission xOPN_OK is EXT_OK alone.
+   The close external interlock is published on xCLS_OK, see ST_VRC_NO. *)
+iq_stValve.xEXT_OK := i_OPN_OK;
+iq_stValve.xOPN_OK := iq_stValve.xEXT_OK;
+
 (* Here's where the valve Actuates *)
 (*Evaluate EPS interlocks and the override*)
 iq_stValve.q_xCLS_DO  := (i_CLS_OK AND iq_stValve.pv_xCLS_SW AND NOT iq_stValve.pv_xOPN_SW) OR (tonOvrd.Q AND iq_stValve.pv_xOvrdCls AND i_xOverrideMode);
@@ -168,7 +176,6 @@ iq_stValve.i_xOpnLS := 	i_xOpnLS;
 iq_stValve.i_xClsLS:=	i_xClsLS;
 iq_stValve.xOverrideMode := i_xOverrideMode;
 iq_stValve.xCLS_OK := i_CLS_OK;
-iq_stValve.xOPN_OK := i_OPN_OK;
 (*outputs*)
 q_xOPN_DO:= iq_stValve.q_xOPN_DO;
 q_xCLS_DO:= iq_stValve.q_xCLS_DO;]]></ST>
