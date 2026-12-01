@@ -24,6 +24,12 @@ VAR
     Vlowest: REAL := 10;
     (*IO*)
     i_iPRESS_R AT%I* :INT; // input Pressure // Link to analog Input
+
+    (* Persistent-data restore/writeback bookkeeping (conv_0955e202f5e6) *)
+    tonPersistWriteback : TON;      // Throttle gate: TRUE for one scan every cPersistWriteThrottle
+    rVAC_SPLastWritten : REAL;      // Value of PG.rVAC_SP last copied into the persistent rVAC_SP
+    rPRO_SPLastWritten : REAL;      // Value of PG.rPRO_SP last copied into the persistent rPRO_SP
+    xPersistCacheSeeded : BOOL;     // FALSE until the last-written caches are seeded after the first-scan restore
 END_VAR
 
 VAR CONSTANT
@@ -34,14 +40,16 @@ VAR CONSTANT
     rDisconnectedBoundary	:	REAL := 0.3;
     (*Default set point 50 mT*)
     rDefaultVAC_SP: REAL := 5E-2;
+    cPersistWriteThrottle : TIME := T#10S; // Minimum interval between two persistent writebacks of the tunables
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block is used to provide protection and automatic turn on of ion gauges,
  it also manages the turn on of the AT_VAC boolean, and checks to make sure the pressure is good *)
 (* For MKS 275 mini-convectron *)
 
-//Default setpoint 50 mT
-IF PG.rVAC_SP = 0 THEN
+(*Default setpoint 50 mT. Applied only once the first-scan restore in ACT_Persistent has run,
+  so a saved rVAC_SP is loaded before the default can overwrite it*)
+IF (NOT SUPER^.bRestorePersistentData) AND (PG.rVAC_SP = 0) THEN
     PG.rVAC_SP := rDefaultVAC_SP;
 END_IF
 
@@ -132,17 +140,43 @@ END_IF
     </Action>
     <Action Name="ACT_Persistent" Id="{ded6ce50-ad6d-4908-b548-f731cf92e1e3}">
       <Implementation>
-        <ST><![CDATA[(*On first PLC pass, load the persistent value into the structrue variable*)
+        <ST><![CDATA[(*On first PLC pass, load the persistent values into the structure variable. The vacuum
+  setpoint is restored here before the default in the body is allowed to apply, so a saved
+  rVAC_SP is never overwritten by the default*)
 IF (SUPER^.bRestorePersistentData) THEN
     SUPER^.bRestorePersistentData	:= FALSE;
+    IF (rVAC_SP <> 0) THEN
+        PG.rVAC_SP := rVAC_SP;
+    END_IF;
     IF (rPRO_SP <> 0) THEN
         PG.rPRO_SP := rPRO_SP;
     END_IF;
 END_IF
-(*Check if a new value has been written in the structure variable copy it to the persistent variable*)
-IF NOT (PG.rVAC_SP = rVAC_SP) THEN
-    rVAC_SP:= PG.rVAC_SP;
-END_IF;
+
+(*Seed the last-written caches once, right after the first-scan restore above, so a restored
+  value is not mistaken for an operator change and triggers no writeback on the restore scan*)
+IF NOT xPersistCacheSeeded THEN
+    xPersistCacheSeeded := TRUE;
+    rVAC_SPLastWritten := PG.rVAC_SP;
+    rPRO_SPLastWritten := PG.rPRO_SP;
+END_IF
+
+(*Throttle gate: tonPersistWriteback.Q is TRUE for a single scan every cPersistWriteThrottle*)
+tonPersistWriteback(IN := NOT tonPersistWriteback.Q, PT := cPersistWriteThrottle);
+
+(*Check if a new value has been written in the structure variable: copy it to the persistent
+  variable only when it differs from the last-written cache, and only on a throttle tick, so a
+  burst of setpoint edits causes at most one write per cPersistWriteThrottle*)
+IF tonPersistWriteback.Q THEN
+    IF NOT (PG.rVAC_SP = rVAC_SPLastWritten) THEN
+        rVAC_SP := PG.rVAC_SP;
+        rVAC_SPLastWritten := PG.rVAC_SP;
+    END_IF;
+    IF NOT (PG.rPRO_SP = rPRO_SPLastWritten) THEN
+        rPRO_SP := PG.rPRO_SP;
+        rPRO_SPLastWritten := PG.rPRO_SP;
+    END_IF;
+END_IF
 ]]></ST>
       </Implementation>
     </Action>
