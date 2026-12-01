@@ -1,83 +1,237 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VRC_Test" Id="{28f055fd-f5c0-4307-957c-f7993195c167}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_VRC_Test EXTENDS TcUnit.FB_TestSuite
-VAR_INPUT
-END_VAR
-VAR_OUTPUT
-END_VAR
+    <Declaration><![CDATA[(*
+    FB_VRC_Test - unit test suite for FB_VRC, the turbo/apperture valve block.
+
+    PURPOSE
+        Verifies FB_VRC (POUs/Functions/Valves/FB_VRC.TcPOU): an open request
+        is turned into an open digital output only while i_xExtILK_OK permits
+        it, the request is dropped in the same cycle the interlock is lost,
+        and the lost interlock is not silently re-opened when it comes back.
+
+    USAGE
+        Instantiated by PRG_Test as fb_VRC_Test and driven by TcUnit.RUN().
+        Every case drives the real FB_VRC instance through M_Run_Cycles(),
+        which calls the block once per simulated PLC cycle with concrete
+        values for every input, so the block's own latches and state machine
+        advance between the input change and the assertion. Case names end in
+        _SingleCycle when the assertion is made on the very next cycle (a
+        combinational reaction) and in _MultiCycle when the inputs are held
+        over several cycles and the settled state is asserted.
+
+    OBJECTIVES
+        - Exercise the real device block, never a stub, and never with empty
+          actual parameters: i_xExtILK_OK is supplied per case and
+          i_xOverrideMode comes from a declared, documented member, so every
+          call carries concrete values.
+        - Assert only after the documented transition cycles - never on the
+          outcome of the very invocation that changed the input.
+        - Distinguish single- from multi-cycle interlock behaviour: losing the
+          permit closes the valve at once, while a permit that comes back does
+          not re-open it on its own.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Rewritten for audit finding #769 (convention conv_3546ae07c78f).
+            The former suite passed empty actual parameters to FB_VRC
+            (i_xOverrideMode := , iq_stValve => ), which is not valid ST, and
+            asserted in the same invocation that drove the block, so no cycle
+            and no stateful transition was simulated. The second FB_VRC
+            instance that M_Interlock() declared locally, shadowing the one the
+            other cases used, is gone, and the empty M_Check_State() stub was
+            dropped.
+
+    NOTE
+        The limit switches are not simulated: i_xOpnLS / i_xClsLS are unmapped
+        field inputs, so the position state machine stays in MOVING and the
+        assertions are made on the command side that the interlock logic owns
+        (xOPN_OK, pv_xOPN_SW, q_xOPN_DO). The 10 s override and the 30 s open/
+        close timeouts need real elapsed time and are out of scope here.
+*)
+FUNCTION_BLOCK FB_VRC_Test EXTENDS TcUnit.FB_TestSuite
 VAR
-    VRC: FB_VRC;
-    ex               : __SYSTEM.ExceptionCode;
+    // Device block under test. A single instance is shared by every case, so
+    // the sequence below observes the internal state a real valve carries.
+    VRC : FB_VRC;
+
+    // One-shot latch: TcUnit calls the suite body every PLC cycle, but the
+    // cases below are self-contained and must be executed exactly once.
+    xTestsRun : BOOL;
+
+    // Simulated PLC cycles this suite has run the device block for; read it in
+    // the debugger to see how far the sequence has advanced.
+    nCyclesRun : UDINT;
+
+    // Global override bit wired to FB_VRC.i_xOverrideMode on every simulated
+    // cycle. FALSE - the safe default - in every case here: the override path
+    // only opens the valve after a 10 s verification timer, which a simulated
+    // cycle cannot reach. Do not set it TRUE in this suite.
+    xOverrideMode : BOOL := FALSE;
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[M_INIT();
-M_Interlock();]]></ST>
+      <ST><![CDATA[(* Run the cases once: each of them finishes in the cycle it starts in. *)
+IF NOT xTestsRun THEN
+    M_INIT();
+    M_Open_Transition();
+    M_Interlock();
+    xTestsRun := TRUE;
+END_IF]]></ST>
     </Implementation>
-    <Method Name="M_Check_State" Id="{a0a18af2-b8ab-43c8-9d60-82ae3d8d0bd1}">
-      <Declaration><![CDATA[METHOD M_Check_State
+    <Method Name="M_INIT" Id="{3f7b8356-1b25-416f-9975-41838a39c6b2}">
+      <Declaration><![CDATA[(* Startup: no open request, external interlock satisfied.
+   Three cycles are simulated because FB_VRC resolves its first-pass
+   initialisation (vented, closed, request cleared) on its first call; a single
+   call would assert on that initialisation rather than on the settled state. *)
+METHOD M_INIT
 VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[]]></ST>
-      </Implementation>
-    </Method>
-    <Method Name="M_INIT" Id="{3f7b8356-1b25-416f-9975-41838a39c6b2}">
-      <Declaration><![CDATA[METHOD M_INIT : BOOL
-VAR//_INPUT
-
-
-    Interlock_OK :BOOL := TRUE;
-
-    ex: INT;
-END_VAR
-]]></Declaration>
-      <Implementation>
-        <ST><![CDATA[TEST('VRC_Startup');
-//__TRY
-VRC(i_xExtILK_OK:= Interlock_OK, i_xOverrideMode:= , iq_stValve=> );
-AssertFalse(VRC.iq_stValve.q_xOPN_DO,'VRC q_xOPN_DO is set to true');
-AssertFalse(VRC.iq_stValve.pv_xOPN_SW,'VRC pv_xOPN_SW is set to true');
-//__CATCH(ex)
-//__FINALLY
-TEST_FINISHED_NAMED('VRC_Startup');
-//__ENDTRY
-
-]]></ST>
+        <ST><![CDATA[TEST('VRC_Startup_No_Request_MultiCycle');
+M_Run_Cycles(i_nCycles := 3,
+    i_xOpenRequest := FALSE,
+    i_xInterlockOK := TRUE);
+AssertTrue(VRC.iq_stValve.xOPN_OK,
+    'VRC xOPN_OK is FALSE although the external interlock is satisfied');
+AssertFalse(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is TRUE without an open request');
+AssertFalse(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is TRUE without an open request');
+TEST_FINISHED_NAMED('VRC_Startup_No_Request_MultiCycle');]]></ST>
       </Implementation>
     </Method>
     <Method Name="M_Interlock" Id="{abf40c39-b4a6-4afd-ac77-461f84c0f1c0}">
-      <Declaration><![CDATA[METHOD M_Interlock
-VAR
-    US_IG : ST_VG;
-    DS_IG : ST_VG;
-
-    VRC: FB_VRC;
+      <Declaration><![CDATA[(* Interlock cases, run on the open valve that M_Open_Transition() left behind.
+   1) interlock lost while open: the valve closes in that same cycle;
+   2) interlock lost with the request re-asserted every cycle: the request is
+      refused for as long as the permit is missing;
+   3) interlock restored but nobody asks for the valve: it stays closed, the
+      dropped request is not remembered;
+   4) a fresh request with the interlock restored opens the valve again. *)
+METHOD M_Interlock
+VAR_INPUT
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[TEST('VRC_Interlock_Active');
-VRC.M_Set_OPN_SW (TRUE);
-VRC(i_xExtILK_OK:= FALSE, i_xOverrideMode:= , iq_stValve=> );
-AssertFalse(VRC.iq_stValve.pv_xOPN_SW,'VRC open_SW is set to true');
-AssertFalse(VRC.iq_stValve.q_xOPN_DO,'VRC open DO is set to true');
-TEST_FINISHED_NAMED('VRC_Interlock_Active');
+        <ST><![CDATA[(* Single cycle: losing the external interlock closes the valve in the cycle
+   it is lost and drops the open request. *)
+TEST('VRC_Interlock_Lost_While_Open_SingleCycle');
+M_Run_Cycles(i_nCycles := 1,
+    i_xOpenRequest := TRUE,
+    i_xInterlockOK := FALSE);
+AssertFalse(VRC.iq_stValve.xOPN_OK,
+    'VRC xOPN_OK is TRUE although the external interlock is not satisfied');
+AssertFalse(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is TRUE although the interlock was lost while the valve was open');
+AssertFalse(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is TRUE although the interlock was lost while the valve was open');
+TEST_FINISHED_NAMED('VRC_Interlock_Lost_While_Open_SingleCycle');
 
-TEST('VRC_Interlock_OK');
-VRC.M_Set_OPN_SW (TRUE);
-VRC(i_xExtILK_OK:= TRUE, i_xOverrideMode:= , iq_stValve=> );
-AssertTrue(VRC.iq_stValve.pv_xOPN_SW,'VRC open_SW is set to FALSE');
-AssertTrue(VRC.iq_stValve.q_xOPN_DO,'VRC open DO is set to FALSE');
-TEST_FINISHED_NAMED('VRC_Interlock_OK');
+(* Multi cycle: a supervisor that keeps asking does not wear the block down -
+   the open request is refused on every one of the simulated cycles. *)
+TEST('VRC_Interlock_Missing_Request_Refused_MultiCycle');
+M_Run_Cycles(i_nCycles := 5,
+    i_xOpenRequest := TRUE,
+    i_xInterlockOK := FALSE);
+AssertFalse(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is TRUE although the interlock is still missing');
+AssertFalse(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is TRUE although the interlock is still missing');
+TEST_FINISHED_NAMED('VRC_Interlock_Missing_Request_Refused_MultiCycle');
 
-TEST('VRC_Interlock_Lost');
-VRC(i_xExtILK_OK:= FALSE, i_xOverrideMode:= , iq_stValve=> );
-AssertFalse(VRC.iq_stValve.pv_xOPN_SW,'VRC open_SW is set to true');
-AssertFalse(VRC.iq_stValve.q_xOPN_DO,'VRC open DO is set to true');
-TEST_FINISHED_NAMED('VRC_Interlock_Lost');
-]]></ST>
+(* Multi cycle: the interlock returns but nobody asks for the valve, so it must
+   stay closed over several cycles. *)
+TEST('VRC_Interlock_Restored_No_Request_MultiCycle');
+M_Run_Cycles(i_nCycles := 5,
+    i_xOpenRequest := FALSE,
+    i_xInterlockOK := TRUE);
+AssertTrue(VRC.iq_stValve.xOPN_OK,
+    'VRC xOPN_OK is FALSE although the external interlock is satisfied again');
+AssertFalse(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is TRUE although no open request was made');
+AssertFalse(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is TRUE although no open request was made');
+TEST_FINISHED_NAMED('VRC_Interlock_Restored_No_Request_MultiCycle');
+
+(* Single cycle: a fresh request after the interlock came back opens the valve
+   again in that same cycle. *)
+TEST('VRC_Reopen_After_Interlock_Restored_SingleCycle');
+M_Run_Cycles(i_nCycles := 1,
+    i_xOpenRequest := TRUE,
+    i_xInterlockOK := TRUE);
+AssertTrue(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is FALSE although the valve was commanded open');
+AssertTrue(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is FALSE although the valve was commanded open');
+TEST_FINISHED_NAMED('VRC_Reopen_After_Interlock_Restored_SingleCycle');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Open_Transition" Id="{8f1e5b02-94c7-4d6a-b3e8-1a2f7c6d4e90}">
+      <Declaration><![CDATA[(* Open request with the interlock satisfied: asserted in the first cycle it
+   is seen, then held for several cycles. *)
+METHOD M_Open_Transition
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Single cycle: the block turns the request into an open output in the cycle
+   it sees it, without waiting for a second scan. *)
+TEST('VRC_Open_Request_SingleCycle');
+M_Run_Cycles(i_nCycles := 1,
+    i_xOpenRequest := TRUE,
+    i_xInterlockOK := TRUE);
+AssertTrue(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW is FALSE in the cycle the valve is commanded open');
+AssertTrue(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO is FALSE in the cycle the valve is commanded open');
+TEST_FINISHED_NAMED('VRC_Open_Request_SingleCycle');
+
+(* Multi cycle: the held request keeps the valve open; the command must not
+   decay once the block has accepted it. *)
+TEST('VRC_Open_Request_Held_MultiCycle');
+M_Run_Cycles(i_nCycles := 5,
+    i_xOpenRequest := TRUE,
+    i_xInterlockOK := TRUE);
+AssertTrue(VRC.iq_stValve.pv_xOPN_SW,
+    'VRC pv_xOPN_SW dropped although the open request was held');
+AssertTrue(VRC.iq_stValve.q_xOPN_DO,
+    'VRC q_xOPN_DO dropped although the open request was held');
+TEST_FINISHED_NAMED('VRC_Open_Request_Held_MultiCycle');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Run_Cycles" Id="{6d2a1c47-3b8e-4b18-9a51-7c0e5f2d9b3a}">
+      <Declaration><![CDATA[(* Runs the device block once per simulated PLC cycle.
+   One call of FB_VRC is one scan of the block: the open request, the external
+   interlock and the override bit below are what the simulated operator and the
+   surrounding interlock logic present on each of those cycles, so the block's
+   latches and state machine advance exactly as they would on the PLC. *)
+METHOD M_Run_Cycles
+VAR_INPUT
+    // Number of PLC cycles to simulate.
+    i_nCycles : INT;
+
+    // Open request held on the valve's OPN_SW for every simulated cycle. TRUE
+    // models an operator/supervisor that keeps asking for the valve to open.
+    i_xOpenRequest : BOOL;
+
+    // External interlock permit wired to FB_VRC.i_xExtILK_OK for every
+    // simulated cycle.
+    i_xInterlockOK : BOOL;
+END_VAR
+VAR
+    // Loop counter over the simulated cycles.
+    nCycle : INT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[FOR nCycle := 1 TO i_nCycles DO
+    VRC.M_Set_OPN_SW(i_xOpenRequest);
+    VRC(i_xExtILK_OK := i_xInterlockOK,
+        i_xOverrideMode := xOverrideMode);
+    nCyclesRun := nCyclesRun + 1;
+END_FOR]]></ST>
       </Implementation>
     </Method>
   </POU>

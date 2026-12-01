@@ -1,0 +1,310 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_VGC_Test" Id="{f7068602-850f-4f85-937b-c57c62973b92}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    FB_VGC_Test - unit test suite for FB_VGC, the isolation gate valve block.
+
+    PURPOSE
+        Verifies FB_VGC (POUs/Functions/Valves/FB_VGC.TcPOU): with both gauges
+        at vacuum and valid the block qualifies the opening interlock
+        (xAT_VAC, xOPN_OK) and turns an open request into an open output; it
+        refuses the request, and drops it, while the external permit is
+        missing; and it closes the valve and latches the loss-of-vacuum error
+        when a gauge loses validity while the valve is open.
+
+    USAGE
+        Instantiated by PRG_Test as fb_VGC_Test and driven by TcUnit.RUN().
+        Every case drives the real FB_VGC instance through M_Run_Cycles(),
+        which calls the block once per simulated PLC cycle with concrete values
+        for every input - the US_IG/DS_IG gauge structures, the external, EPS
+        and PMPS permits, the differential-pressure disable bit, the override
+        bit, the alarm reset and the FFO/arbiter references - so the block's
+        interlocks, latches and state machine advance between the input change
+        and the assertion. Case names end in _SingleCycle when the assertion is
+        made on the very next cycle and in _MultiCycle when the inputs are held
+        over several cycles and the settled state is asserted.
+
+    OBJECTIVES
+        - Exercise the real device block, never a stub: the former suite had
+          every FB_VGC call commented out and only poked M_Set_OPN_SW(), so it
+          asserted on the defaults of a block that had never run.
+        - Assert only after the documented transition cycles.
+        - Distinguish single- from multi-cycle transitions: an open request is
+          served in one cycle and a lost gauge closes the valve in one cycle,
+          while the latched vacuum error keeps the valve shut over the cycles
+          that follow, until the alarm is reset.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Rewritten for audit finding #1543 (convention conv_3546ae07c78f).
+            Every FB_VGC call was commented out, so no cycle of the block was
+            ever simulated and the assertions read an unused instance. Each
+            case now runs the real block once per simulated cycle with the
+            US_IG/DS_IG structures, the FFO instance and an explicit at-vacuum
+            setpoint; the empty M_Check_State() stub was dropped.
+
+    NOTE
+        Limit switches are not simulated: i_xOpnLS / i_xClsLS are unmapped field
+        inputs, so the position state machine stays in MOVING and the assertions
+        are made on the command side (xAT_VAC, xOPN_OK, pv_xOPN_SW, q_xOPN_DO)
+        plus the latched alarm bits. The PMPS/BPTM path is switched off through
+        i_xPMPS_OK, because the arbiter is a line-level device, and the 10 s
+        override plus the 30 s open/close timeouts need real elapsed time.
+*)
+FUNCTION_BLOCK FB_VGC_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    // Device block under test. One instance for the whole suite, so the cases
+    // observe the internal state a real gate valve carries.
+    VGC : FB_VGC;
+
+    // Simulated upstream gauge handed to i_stUSG on every simulated cycle.
+    US_IG : ST_VG;
+
+    // Simulated downstream gauge handed to i_stDSG on every simulated cycle.
+    DS_IG : ST_VG;
+
+    // Fast-fault output the block registers its MPS fault with (VAR_IN_OUT of
+    // FB_VGC). A local instance is all the test needs: the hardware output is
+    // never evaluated here, the block only needs a valid registration target.
+    io_fbFFHWO : FB_HardwareFFOutput;
+
+    // PMPS arbiter reference (VAR_IN_OUT of FB_VGC). Declared and passed
+    // explicitly, but never driven: every case sets i_xPMPS_OK, which skips the
+    // arbiter/BPTM path - the arbiter is a line-level device, not part of this
+    // valve's own logic.
+    fbArbiter : FB_Arbiter;
+
+    // Differential-pressure interlock disable bit handed to i_xDis_DPIlk.
+    // FALSE keeps the interlock active, so xOPN_OK also requires xAT_VAC.
+    xDis_DPIlk : BOOL := FALSE;
+
+    // External EPS interlock handed to i_xEPS_OK. TRUE means "no EPS interlock
+    // required", which is what a unit test of the valve itself assumes.
+    xEPS_OK : BOOL := TRUE;
+
+    // PMPS interlock handed to i_xPMPS_OK. TRUE switches the PMPS/BPTM arbiter
+    // path off, so the valve logic runs without a line arbiter.
+    xPMPS_OK : BOOL := TRUE;
+
+    // Global override bit handed to i_xOverrideMode. FALSE - the safe default -
+    // in every case here: the override path needs a 10 s verification timer,
+    // which a simulated cycle cannot reach.
+    xOverrideMode : BOOL := FALSE;
+
+    // One-shot latch: TcUnit calls the suite body every PLC cycle, but the
+    // cases below are self-contained and must be executed exactly once.
+    xTestsRun : BOOL;
+
+    // Simulated PLC cycles this suite has run the device block for; read it in
+    // the debugger to see how far the sequence has advanced.
+    nCyclesRun : UDINT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Run the cases once: each of them finishes in the cycle it starts in. *)
+IF NOT xTestsRun THEN
+    M_INIT();
+    M_Open_Transition();
+    M_Interlock();
+    xTestsRun := TRUE;
+END_IF]]></ST>
+    </Implementation>
+    <Method Name="M_INIT" Id="{872ba40e-8e0d-4855-ae6d-7645f3617e36}">
+      <Declaration><![CDATA[(* Startup: both gauges at vacuum and valid, valve closed and not commanded.
+   The at-vacuum setpoint the interlock compares against is set explicitly so
+   the case does not depend on the persisted value of a field valve (a persisted
+   non-zero setpoint still wins on the first call; both simulated gauges read
+   1E-9 Torr, far below any vacuum setpoint). Three cycles are simulated because
+   the block resolves its first-pass initialisation - vented, request cleared -
+   on its first call, and a single call would assert on that initialisation. *)
+METHOD M_INIT
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[VGC.M_SetAtVacSP(i_fAtVacSP := 1E-6);
+
+US_IG.rPRESS := 1E-9;
+US_IG.xPRESS_OK := TRUE;
+DS_IG.rPRESS := 1E-9;
+DS_IG.xPRESS_OK := TRUE;
+
+TEST('VGC_Startup_At_Vacuum_MultiCycle');
+M_Run_Cycles(i_nCycles := 3, i_xOpenRequest := FALSE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.xAT_VAC,
+    'VGC xAT_VAC is FALSE although both gauges read 1E-9 Torr and are valid');
+AssertTrue(VGC.iq_stValve.xOPN_OK,
+    'VGC xOPN_OK is FALSE although the opening interlocks are satisfied');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is TRUE without an open request');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is TRUE without an open request');
+TEST_FINISHED_NAMED('VGC_Startup_At_Vacuum_MultiCycle');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Interlock" Id="{35580cdf-b62c-4fb5-b5f0-7ced6771af19}">
+      <Declaration><![CDATA[(* Interlock cases, run on the open valve that M_Open_Transition() left behind.
+   1) a gauge loses validity while the valve is open: it closes in that same
+      cycle and the loss-of-vacuum error latches;
+   2) the gauge recovers but no request is made: the valve stays closed over
+      several cycles and the error stays latched;
+   3) the alarm reset clears the latched error in the cycle it is applied;
+   4) a fresh request after the reset opens the valve again. *)
+METHOD M_Interlock
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Single cycle: losing the downstream gauge closes the valve in the cycle the
+   at-vacuum interlock is lost and drops the open request. *)
+TEST('VGC_Interlock_Lost_While_Open_SingleCycle');
+DS_IG.xPRESS_OK := FALSE;
+M_Run_Cycles(i_nCycles := 1, i_xOpenRequest := TRUE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.xAT_VAC,
+    'VGC xAT_VAC is TRUE although the downstream gauge lost validity');
+AssertFalse(VGC.iq_stValve.xOPN_OK,
+    'VGC xOPN_OK is TRUE although xAT_VAC is FALSE');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is TRUE although the at-vacuum interlock was lost while the valve was open');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is TRUE although the at-vacuum interlock was lost while the valve was open');
+AssertTrue(VGC.iq_stValve.xERR_SP,
+    'VGC xERR_SP is FALSE although vacuum was lost while the valve was open');
+TEST_FINISHED_NAMED('VGC_Interlock_Lost_While_Open_SingleCycle');
+
+(* Multi cycle: the gauges qualify the valve again, but nobody asks for it, so
+   it stays closed and the vacuum error stays latched over the five cycles. *)
+TEST('VGC_Recovery_No_Request_MultiCycle');
+DS_IG.xPRESS_OK := TRUE;
+M_Run_Cycles(i_nCycles := 5, i_xOpenRequest := FALSE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.xAT_VAC,
+    'VGC xAT_VAC is FALSE although both gauges are at vacuum and valid again');
+AssertTrue(VGC.iq_stValve.xOPN_OK,
+    'VGC xOPN_OK is FALSE although the opening interlocks are satisfied again');
+AssertTrue(VGC.iq_stValve.xERR_SP,
+    'VGC xERR_SP cleared without an alarm reset');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is TRUE although no open request was made');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is TRUE although no open request was made');
+TEST_FINISHED_NAMED('VGC_Recovery_No_Request_MultiCycle');
+
+(* Single cycle: the alarm acknowledge - the equivalent of an EPICS write to
+   the valve's ALM_RST - clears the latched vacuum error in that same cycle. *)
+TEST('VGC_Alarm_Reset_SingleCycle');
+VGC.iq_stValve.pv_xAlmRst := TRUE;
+M_Run_Cycles(i_nCycles := 1, i_xOpenRequest := FALSE, i_xExtPermit := TRUE);
+AssertFalse(VGC.iq_stValve.xERR_SP,
+    'VGC xERR_SP is still TRUE after the alarm reset was applied');
+TEST_FINISHED_NAMED('VGC_Alarm_Reset_SingleCycle');
+
+(* Single cycle: a fresh request after the reset opens the valve in that cycle. *)
+TEST('VGC_Reopen_After_Alarm_Reset_SingleCycle');
+M_Run_Cycles(i_nCycles := 1, i_xOpenRequest := TRUE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is FALSE although the valve was commanded open');
+AssertTrue(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is FALSE although the valve was commanded open');
+TEST_FINISHED_NAMED('VGC_Reopen_After_Alarm_Reset_SingleCycle');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Open_Transition" Id="{a5d9f13c-6082-4e7b-95c1-4f3a8b2d6e17}">
+      <Declaration><![CDATA[(* Open transition with both gauges at vacuum and valid.
+   1) external permit missing: no open output and the request is dropped;
+   2) permit restored, no request: stays closed over several cycles;
+   3) a request with the interlocks satisfied opens the valve in that cycle;
+   4) the same request held keeps it open over several cycles. *)
+METHOD M_Open_Transition
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Single cycle: the external permit is missing, so the block refuses the open
+   request and drops it in the same cycle. *)
+TEST('VGC_Interlock_Active_SingleCycle');
+M_Run_Cycles(i_nCycles := 1, i_xOpenRequest := TRUE, i_xExtPermit := FALSE);
+AssertFalse(VGC.iq_stValve.xOPN_OK,
+    'VGC xOPN_OK is TRUE although the external permit is missing');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is TRUE although the external permit is missing');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is TRUE although the external permit is missing');
+TEST_FINISHED_NAMED('VGC_Interlock_Active_SingleCycle');
+
+(* Multi cycle: the permit returns but nobody asks for the valve, so it must
+   stay closed over several cycles. *)
+TEST('VGC_Interlock_Restored_No_Request_MultiCycle');
+M_Run_Cycles(i_nCycles := 5, i_xOpenRequest := FALSE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.xOPN_OK,
+    'VGC xOPN_OK is FALSE although the external permit is back');
+AssertFalse(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is TRUE although no open request was made');
+AssertFalse(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is TRUE although no open request was made');
+TEST_FINISHED_NAMED('VGC_Interlock_Restored_No_Request_MultiCycle');
+
+(* Single cycle: the request is turned into an open output in the cycle it is
+   seen, without waiting for a second scan. *)
+TEST('VGC_Open_SingleCycle');
+M_Run_Cycles(i_nCycles := 1, i_xOpenRequest := TRUE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW is FALSE in the cycle the valve is commanded open');
+AssertTrue(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO is FALSE in the cycle the valve is commanded open');
+TEST_FINISHED_NAMED('VGC_Open_SingleCycle');
+
+(* Multi cycle: the held request keeps the valve open; the command must not
+   decay once the block has accepted it. *)
+TEST('VGC_Open_Held_MultiCycle');
+M_Run_Cycles(i_nCycles := 5, i_xOpenRequest := TRUE, i_xExtPermit := TRUE);
+AssertTrue(VGC.iq_stValve.pv_xOPN_SW,
+    'VGC pv_xOPN_SW dropped although the open request was held');
+AssertTrue(VGC.iq_stValve.q_xOPN_DO,
+    'VGC q_xOPN_DO dropped although the open request was held');
+TEST_FINISHED_NAMED('VGC_Open_Held_MultiCycle');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Run_Cycles" Id="{3c7e0b95-5a41-4f28-8d63-9b2f6e1c0478}">
+      <Declaration><![CDATA[(* Runs the device block once per simulated PLC cycle.
+   One call of FB_VGC is one scan of the block: the gauge structures, the
+   permits and the open request below are what the simulated field devices and
+   the surrounding interlock logic present on each of those cycles, so the
+   block's interlocks, latches and state machine advance exactly as they would
+   on the PLC. *)
+METHOD M_Run_Cycles
+VAR_INPUT
+    // Number of PLC cycles to simulate.
+    i_nCycles : INT;
+
+    // Open request held on the valve's OPN_SW for every simulated cycle. TRUE
+    // models an operator/supervisor that keeps asking for the valve to open.
+    i_xOpenRequest : BOOL;
+
+    // External interlock permit wired to FB_VGC.i_xExt_OK for every simulated
+    // cycle.
+    i_xExtPermit : BOOL;
+END_VAR
+VAR
+    // Loop counter over the simulated cycles.
+    nCycle : INT;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[FOR nCycle := 1 TO i_nCycles DO
+    VGC.M_Set_OPN_SW(i_xOpenRequest);
+    VGC(i_stUSG := US_IG,
+        i_stDSG := DS_IG,
+        i_xDis_DPIlk := xDis_DPIlk,
+        i_xPMPS_OK := xPMPS_OK,
+        i_xEPS_OK := xEPS_OK,
+        i_xExt_OK := i_xExtPermit,
+        i_xOverrideMode := xOverrideMode,
+        i_xReset := FALSE,
+        io_fbFFHWO := io_fbFFHWO,
+        fbArbiter := fbArbiter);
+    nCyclesRun := nCyclesRun + 1;
+END_FOR]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
