@@ -384,6 +384,9 @@
     <Compile Include="POUs\Functions\Pumps\functions\F_TurboExtILK_NO_1.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="POUs\Functions\Pumps\functions\F_KashiyamaPump_G_ILK.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="POUs\Functions\Pumps\Interfaces\FB_PIP_Interface_In.TcPOU">
       <SubType>Code</SubType>
     </Compile>
@@ -577,6 +580,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Pumps\FB_PTM_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="UnitTests\Pumps\FB_KashiyamaPump_G_ILK_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Valves\FB_VGC_Test.TcPOU">

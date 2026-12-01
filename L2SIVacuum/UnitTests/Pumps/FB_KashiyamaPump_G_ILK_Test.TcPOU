@@ -1,0 +1,79 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_KashiyamaPump_G_ILK_Test" Id="{26828b64-63ce-4398-a45d-8d042fcf5ad6}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    FB_KashiyamaPump_G_ILK_Test - TcUnit suite for F_KashiyamaPump_G_ILK.
+
+    PURPOSE
+        Exercises the site interlock function that permits one
+        FB_KashiyamaPump_G instance: the permit is granted only when the pump is in
+        remote, reports no alarm and the site interlock chain is satisfied, and it
+        is withheld when any one of those conditions is not met.
+
+    USAGE
+        Instantiated by PRG_Test and run by TcUnit.RUN() with the other suites.
+
+    OBJECTIVES
+        - Cover the granted case and each single-condition failure, so a permit
+          cannot silently become TRUE all the time.
+        - Cover the fail-safe default: an unwired site chain (FALSE) withholds the
+          permit.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created with the function for audit finding #1515 (task #725).
+*)
+FUNCTION_BLOCK FB_KashiyamaPump_G_ILK_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    stPump     : ST_KashiyamaDryPump; // Pump struct handed to the interlock function
+    xILKPermit : BOOL;                // Result of the function under test
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_ILK();]]></ST>
+    </Implementation>
+    <Method Name="M_ILK" Id="{d386cedf-893a-4e63-ba1b-bf7bfee4344e}">
+      <Declaration><![CDATA[METHOD M_ILK
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Every condition satisfied: the permit is granted. *)
+TEST('Kashiyama_ILK_Granted');
+This^.stPump.xRemoteSW := TRUE;
+This^.stPump.i_xAlarmOK := TRUE;
+This^.xILKPermit := F_KashiyamaPump_G_ILK(i_stPump := This^.stPump, i_xSiteIlkOK := TRUE);
+AssertTrue(This^.xILKPermit, 'Permit withheld although remote, alarm OK and site interlock are satisfied');
+TEST_FINISHED_NAMED('Kashiyama_ILK_Granted');
+
+(* Site interlock chain not satisfied (this is also the unwired default): no permit. *)
+TEST('Kashiyama_ILK_NoSitePermit');
+This^.stPump.xRemoteSW := TRUE;
+This^.stPump.i_xAlarmOK := TRUE;
+This^.xILKPermit := F_KashiyamaPump_G_ILK(i_stPump := This^.stPump, i_xSiteIlkOK := FALSE);
+AssertFalse(This^.xILKPermit, 'Permit granted although the site interlock chain is not satisfied');
+TEST_FINISHED_NAMED('Kashiyama_ILK_NoSitePermit');
+
+(* Pump reports an alarm (normally closed readback lost): no permit. *)
+TEST('Kashiyama_ILK_AlarmActive');
+This^.stPump.xRemoteSW := TRUE;
+This^.stPump.i_xAlarmOK := FALSE;
+This^.xILKPermit := F_KashiyamaPump_G_ILK(i_stPump := This^.stPump, i_xSiteIlkOK := TRUE);
+AssertFalse(This^.xILKPermit, 'Permit granted although the pump reports an alarm');
+TEST_FINISHED_NAMED('Kashiyama_ILK_AlarmActive');
+
+(* Pump is not in remote: no permit. *)
+TEST('Kashiyama_ILK_NotRemote');
+This^.stPump.xRemoteSW := FALSE;
+This^.stPump.i_xAlarmOK := TRUE;
+This^.xILKPermit := F_KashiyamaPump_G_ILK(i_stPump := This^.stPump, i_xSiteIlkOK := TRUE);
+AssertFalse(This^.xILKPermit, 'Permit granted although the pump is not in remote');
+TEST_FINISHED_NAMED('Kashiyama_ILK_NotRemote');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

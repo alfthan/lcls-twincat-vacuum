@@ -1,14 +1,47 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_KashiyamaPump_G" Id="{0b0502f2-0c6b-40fa-943b-64b4a6556c70}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block does basic controls FOR the Kashiyama pump. Turns off pump
-in the event of errors/ warnings. Provides interlocking interface.*)
+    <Declaration><![CDATA[(*
+    FB_KashiyamaPump_G - basic control for a Kashiyama dry pump (G cable variant).
+
+    PURPOSE
+        Drives the pump run/reset/low-speed commands, derives the pump state and
+        reports it in q_stPump. The block does not evaluate site interlocks itself.
+
+    USAGE
+        Call the block once per cycle and feed its permit from the single-purpose
+        site interlock function:
+
+            xKashiyamaPermit := F_KashiyamaPump_G_ILK(
+                i_stPump     := fbKashiyamaPump.q_stPump,
+                i_xSiteIlkOK := <site interlock chain>);
+            fbKashiyamaPump(i_xExtIlkOK := xKashiyamaPermit,
+                            q_stPump => stKashiyamaPump);
+
+    OBJECTIVES
+        - Externalise the interlock: site interlocks arrive through the i_xExtIlkOK
+          permit input, which callers wire to F_KashiyamaPump_G_ILK. No site interlock
+          condition is embedded here, so callers never edit this block.
+        - Fail safe: the permit input defaults to FALSE and the outputs are driven off
+          whenever it is not TRUE, so an unwired permit leaves the pump stopped.
+        - Backstop: the device protections the block already owned (remote mode and
+          alarm OK) stay in the interlock sum, so an over-permissive permit cannot run
+          a pump that is not in remote or that reports an alarm.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Audit finding #1515 (task #725): added the external interlock-permit input
+            i_xExtIlkOK, exposed the permit state as q_stPump.xExtIlk and moved the site
+            interlock logic out to F_KashiyamaPump_G_ILK.
+*)
 FUNCTION_BLOCK FB_KashiyamaPump_G
 VAR_IN_OUT
 
 END_VAR
 VAR_INPUT
-
+    // External interlock permit, TRUE = every site interlock is satisfied.
+    // Defaults to FALSE (fail safe) and is normally wired to F_KashiyamaPump_G_ILK.
+    i_xExtIlkOK : BOOL;
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := 'pv:'}
@@ -32,8 +65,13 @@ END_VAR
     <Implementation>
       <ST><![CDATA[q_stPump.q_xRemoteDo := q_stPump.xRemoteSW;
 
-//Only run when commanded to be in remote
-q_stPump.xIlkOK := q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK;
+//Interlock status: TRUE while the external permit is missing (see ST_RoughPump.xExtIlk)
+q_stPump.xExtIlk := NOT i_xExtIlkOK;
+
+//Only run when commanded to be in remote, no alarm and the site permits it.
+//Remote mode and alarm OK stay in the sum as a backstop so that a permit cannot
+//run a pump that is out of remote or that reports an alarm.
+q_stPump.xIlkOK := i_xExtIlkOK AND q_stPump.q_xRemoteDO AND q_stPump.i_xAlarmOK;
 
 IF q_stPump.xIlkOK THEN
     q_stPump.q_xRunDO := q_stPump.pv_xRunSW;

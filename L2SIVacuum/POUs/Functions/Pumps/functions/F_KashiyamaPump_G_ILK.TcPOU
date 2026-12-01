@@ -1,0 +1,61 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_KashiyamaPump_G_ILK" Id="{d8b2584f-9ec1-4408-9492-4551d77bb5d3}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_KashiyamaPump_G_ILK - site interlock permit for one FB_KashiyamaPump_G instance.
+
+    PURPOSE
+        Single-purpose site interlock function of the Kashiyama dry pump (G cable
+        variant). Returns TRUE only while every condition that has to hold before
+        the pump may be commanded to run is satisfied, and FALSE otherwise. It is
+        the one place this pump's permit is evaluated, so the device block
+        FB_KashiyamaPump_G keeps its generic behaviour and a site adds its own
+        interlocks here instead of editing the block.
+
+    USAGE
+        Call once per pump per cycle and wire the result into the block's external
+        interlock-permit input:
+
+            xKashiyamaPermit := F_KashiyamaPump_G_ILK(
+                i_stPump     := fbKashiyamaPump.q_stPump,
+                i_xSiteIlkOK := <site interlock chain>);
+            fbKashiyamaPump(i_xExtIlkOK := xKashiyamaPermit,
+                            q_stPump => stKashiyamaPump);
+
+    OBJECTIVES
+        - Externalise the interlock: the device half of the permit (remote mode
+          and alarm OK) is read from the pump struct and the site half is handed
+          in by the caller. No condition is forced TRUE.
+        - Fail safe: the permit is FALSE unless every condition holds, so an
+          unwired or unhandled condition keeps the pump stopped. The alarm
+          readback is normally closed, so a lost signal reads as an alarm and
+          withdraws the permit.
+        - FB_KashiyamaPump_G re-checks remote mode and alarm OK before it runs the
+          pump, so this permit is a request and never the only protection.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1515 (task #725): the pump interlock
+            condition was embedded in FB_KashiyamaPump_G; it is now evaluated here
+            and reaches the block through the i_xExtIlkOK permit input.
+
+    NOTE
+        i_stPump is the pump struct of the FB instance being permitted. Its members
+        carry the previous cycle's values, so the permit follows a change of pump
+        status by one PLC cycle.
+*)
+FUNCTION F_KashiyamaPump_G_ILK : BOOL
+VAR_INPUT
+    i_stPump     : ST_KashiyamaDryPump; // Pump control and status struct of the FB instance under evaluation
+    i_xSiteIlkOK : BOOL;                // Site interlock chain for this pump, TRUE when every site condition is satisfied
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Fail safe: no permit unless every condition holds. The alarm readback is
+normally closed, so a lost alarm signal withdraws the permit. *)
+F_KashiyamaPump_G_ILK := i_xSiteIlkOK AND i_stPump.xRemoteSW AND i_stPump.i_xAlarmOK;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
