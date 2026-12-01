@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_MX7M_Test" Id="{ba9219f8-7136-42cc-bef3-9b33429245aa}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    FB_MX7M_Test - TcUnit suite for FB_MX7M and its site permit F_MX7M_ILK.
+
+    PURPOSE
+        Exercises the MX7M cold cathode without hardware: the site permit function on
+        its own, and the block's handover of the external interlock permit.
+
+    OBJECTIVES
+        - F_MX7M_ILK: above the protection setpoint, below it, with an invalid reading,
+          and inside the hysteresis band while the high voltage is on.
+        - FB_MX7M: no permit keeps the high voltage off, a permit lets it follow the
+          switch, and a withdrawn permit drops it at once.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1507, which moved the interlock condition out of
+            FB_MX7M into F_MX7M_ILK.
+*)
+FUNCTION_BLOCK FB_MX7M_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    PG : ST_VG; // Simulated gauge whose pressure protects the MX7M
+    fb_MX7M : FB_MX7M; // Block under test
+    xPermit : BOOL; // Site permit, normally the result of F_MX7M_ILK
+    i_iPRESS_R AT %Q* : INT; // Simulated analog pressure input of the MX7M
+    cycle : INT := 0;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_ILK_Function();
+M_Permit();
+cycle := cycle+1;]]></ST>
+    </Implementation>
+    <Method Name="M_ILK_Function" Id="{1b7f4c43-6c5e-4d31-9d0a-2f1a3c5b8e21}">
+      <Declaration><![CDATA[METHOD M_ILK_Function
+VAR
+    stProtect : ST_VG; // MX7M side of the permit: protection setpoint, hysteresis, HV state
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Only once: these checks call the permit function directly and need no cycles. *)
+IF cycle <> 0 THEN
+    RETURN;
+END_IF
+
+stProtect.rPRO_SP := 1.0E-3;
+stProtect.rHYS_PR := 1.0E-3;
+stProtect.q_xHV_DIS := FALSE;
+
+(* Protecting gauge above the protection setpoint: no permit. *)
+TEST('MX7M_ILK_Above_Setpoint');
+This^.PG.rPRESS := 1.0E-2;
+This^.PG.xPRESS_OK := TRUE;
+AssertFalse(F_MX7M_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_MX7M_ILK permitted the HV with the protecting gauge above the setpoint');
+TEST_FINISHED_NAMED('MX7M_ILK_Above_Setpoint');
+
+(* Protecting gauge at or below the protection setpoint with a valid reading: permit. *)
+TEST('MX7M_ILK_Below_Setpoint');
+This^.PG.rPRESS := 1.0E-5;
+This^.PG.xPRESS_OK := TRUE;
+AssertTrue(F_MX7M_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+           'F_MX7M_ILK withheld the permit with the protecting gauge below the setpoint');
+TEST_FINISHED_NAMED('MX7M_ILK_Below_Setpoint');
+
+(* Unreadable protecting gauge: no permit, even well below the setpoint (fail safe). *)
+TEST('MX7M_ILK_PG_Invalid');
+This^.PG.rPRESS := 1.0E-5;
+This^.PG.xPRESS_OK := FALSE;
+AssertFalse(F_MX7M_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_MX7M_ILK permitted the HV with an invalid protecting-gauge reading');
+TEST_FINISHED_NAMED('MX7M_ILK_PG_Invalid');
+
+(* Above the setpoint but inside setpoint + hysteresis with the HV on: hold the permit. *)
+TEST('MX7M_ILK_Hysteresis_Hold');
+This^.PG.rPRESS := 1.5E-3;
+This^.PG.xPRESS_OK := TRUE;
+stProtect.q_xHV_DIS := TRUE;
+AssertTrue(F_MX7M_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+           'F_MX7M_ILK dropped the permit inside the hysteresis band while the HV was on');
+TEST_FINISHED_NAMED('MX7M_ILK_Hysteresis_Hold');
+
+(* Past setpoint + hysteresis: drop the permit. *)
+TEST('MX7M_ILK_Hysteresis_Exceeded');
+This^.PG.rPRESS := 5.0E-3;
+This^.PG.xPRESS_OK := TRUE;
+AssertFalse(F_MX7M_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_MX7M_ILK held the permit past setpoint + hysteresis');
+TEST_FINISHED_NAMED('MX7M_ILK_Hysteresis_Exceeded');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Permit" Id="{7d0c2a94-3e18-4f60-8f2b-5c6d0e9a1b34}">
+      <Declaration><![CDATA[METHOD M_Permit
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('MX7M_Permit_Denied');
+TEST('MX7M_Permit_Granted');
+TEST('MX7M_Permit_Lost');
+
+CASE cycle OF
+    1:
+    (* High voltage requested with no permit: the block must not energise. *)
+    This^.xPermit := FALSE;
+    This^.fb_MX7M.M_HVE(TRUE);
+
+    3:
+    AssertFalse(This^.fb_MX7M.IG.q_xHV_DIS, 'MX7M q_xHV_DIS set without a permit');
+    AssertFalse(This^.fb_MX7M.IG.xILKOk, 'MX7M xILKOk set without a permit');
+    TEST_FINISHED_NAMED('MX7M_Permit_Denied');
+
+    4:
+    (* Permit granted with the high voltage requested: the block follows the switch. *)
+    This^.xPermit := TRUE;
+    This^.fb_MX7M.M_HVE(TRUE);
+
+    6:
+    AssertTrue(This^.fb_MX7M.IG.q_xHV_DIS, 'MX7M q_xHV_DIS not set with a permit');
+    AssertTrue(This^.fb_MX7M.IG.xILKOk, 'MX7M xILKOk not set with a permit');
+    TEST_FINISHED_NAMED('MX7M_Permit_Granted');
+
+    7:
+    (* Permit withdrawn while the gauge is on: the high voltage drops at once. *)
+    This^.xPermit := FALSE;
+
+    8:
+    AssertFalse(This^.fb_MX7M.IG.q_xHV_DIS, 'MX7M q_xHV_DIS held after the permit was lost');
+    AssertFalse(This^.fb_MX7M.IG.xHV_SW, 'MX7M xHV_SW held after the permit was lost');
+    AssertFalse(This^.fb_MX7M.IG.xILKOk, 'MX7M xILKOk held after the permit was lost');
+    TEST_FINISHED_NAMED('MX7M_Permit_Lost');
+END_CASE
+
+This^.fb_MX7M(i_xExtILK_OK := This^.xPermit, IG => );]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

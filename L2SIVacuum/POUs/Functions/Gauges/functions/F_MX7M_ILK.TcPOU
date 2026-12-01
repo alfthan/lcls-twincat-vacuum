@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_MX7M_ILK" Id="{fa9af30a-aac1-427d-a4f4-beb3c2b93c45}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_MX7M_ILK - site interlock permit for one Televac MX7M cold cathode.
+
+    PURPOSE
+        Single-purpose site function: returns TRUE only while the MX7M ion gauge may
+        have its high voltage enabled, and FALSE otherwise. This is the one place the
+        MX7M permit is evaluated; FB_MX7M only holds the permit input.
+
+    USAGE
+            MX7M_GCC_01(
+                i_xExtILK_OK := F_MX7M_ILK(
+                                    i_stPG := stPirani_GCC_01.IG,
+                                    i_stIG := MX7M_GCC_01.IG),
+                IG => );
+            MX7M_GCC_01.M_HVE(bEnable := MX7M_GCC_01.IG.xHV_SW);
+
+        Hand in the gauge that protects the MX7M (normally the pirani in the same
+        location) and the MX7M's own gauge struct. The MX7M struct is read one cycle
+        behind the block call, which is what the hysteresis branch needs.
+
+    OBJECTIVES
+        - Externalise the interlock from the reusable device block.
+        - Conditions, unchanged from FB_MX7M, which is where they were defined:
+            permit  the protecting gauge reads at or below IG.rPRO_SP with a valid
+                    reading
+            hold    while the MX7M high voltage is enabled, until the MX7M reading or
+                    the protecting gauge reading rises above IG.rPRO_SP + IG.rHYS_PR
+          The hold is the hysteresis that keeps the gauge from rapid power cycling
+          near the turn-on boundary.
+        - Fail safe: the permit starts FALSE and only a satisfied branch sets it TRUE,
+          so an unreadable protecting gauge keeps the MX7M off.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1507: move the PG pressure vs IG.rPRO_SP
+            interlock condition out of FB_MX7M.
+
+    NOTE
+        IG.rPRO_SP and IG.rHYS_PR are the persistent protection setpoint and hysteresis
+        (the PRO_SP and SP_HYS PVs); they stay on the gauge struct and are read here.
+*)
+FUNCTION F_MX7M_ILK : BOOL
+VAR_INPUT
+    i_stPG : ST_VG; // Gauge whose pressure protects the MX7M, normally the local pirani
+    i_stIG : ST_VG; // MX7M gauge struct: own reading, protection setpoint, hysteresis, HV state
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Fail safe: withdraw the permit first, then let one satisfied branch grant it. *)
+F_MX7M_ILK := FALSE;
+
+IF (i_stPG.rPRESS <= i_stIG.rPRO_SP) AND i_stPG.xPRESS_OK THEN
+    (* The protecting gauge reads at or below the protection setpoint with a valid reading. *)
+    F_MX7M_ILK := TRUE;
+ELSIF i_stIG.q_xHV_DIS AND
+      (i_stIG.rPRESS <= (i_stIG.rPRO_SP + i_stIG.rHYS_PR)) AND
+      (i_stPG.rPRESS <= (i_stIG.rPRO_SP + i_stIG.rHYS_PR)) THEN
+    (* Hysteresis: the MX7M is already on and neither reading has risen past the setpoint
+    plus hysteresis, so the permit is held to avoid rapid power cycling. As in FB_MX7M, the
+    hold does not require a valid protecting-gauge reading. *)
+    F_MX7M_ILK := TRUE;
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

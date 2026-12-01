@@ -1,14 +1,46 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_MX7M" Id="{15379e40-3aed-42d9-b6b1-5d3c97c28cce}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function is for the Cold Cathode MX7M from Televac. *)
-(*This function provides ILK and Set Point Protection for the Cold Cathode*)
+    <Declaration><![CDATA[(*
+    FB_MX7M - Televac MX7M cold cathode ion gauge.
+
+    PURPOSE
+        Drives one MX7M cold cathode: converts the analog pressure input, keeps the
+        gauge state in IG and switches the high voltage output.
+
+    USAGE
+        The interlock condition is not evaluated in this block. The site holds the
+        permit and wires it into i_xExtILK_OK, normally from the single-purpose site
+        function F_MX7M_ILK:
+
+            MX7M_GCC_01(
+                i_xExtILK_OK := F_MX7M_ILK(
+                                    i_stPG := stPirani_GCC_01.IG,
+                                    i_stIG := MX7M_GCC_01.IG),
+                IG => );
+            MX7M_GCC_01.M_HVE(bEnable := MX7M_GCC_01.IG.xHV_SW);
+
+        A caller that does not wire i_xExtILK_OK leaves the permit FALSE and the high
+        voltage stays off (fail safe).
+
+    OBJECTIVES
+        - Externalise the interlock: the PG pressure vs protection setpoint test and
+          its hysteresis live in F_MX7M_ILK, not in this reusable device block.
+        - Drop the high voltage as soon as the permit is withdrawn.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Added i_xExtILK_OK and moved the PG pressure vs IG.rPRO_SP interlock
+            condition, including its hysteresis, into F_MX7M_ILK (audit finding
+            #1507). The PG input is gone: this block no longer reads the primary
+            gauge, so callers must supply the permit.
+*)
 FUNCTION_BLOCK FB_MX7M EXTENDS FB_GaugeBase
 VAR_IN_OUT
 
 END_VAR
 VAR_INPUT
-    PG : ST_VG;
+    i_xExtILK_OK : BOOL; (*External interlock permit from the site, e.g. F_MX7M_ILK; FALSE keeps the HV off*)
     tRecoverDelay : TIME := T#600S; (*Delay Time after the first cycle to start the device. Default is 600S*)
 END_VAR
 VAR_OUTPUT
@@ -21,6 +53,7 @@ VAR
     rV : REAL; //Calculated raw voltage from ADC on analog input
     rPress : REAL; //Calculated pressure
     tGaugeTurnOnTmr : TON;
+    xPrevHVOn : BOOL; //HV enable output of the previous cycle, used to log a lost interlock
     iTermBits : UINT := 30518 ; //The terminal's maximum value in bits
 
     (*IOs to be linked*)
@@ -87,17 +120,13 @@ END_IF
 
 
 (* Ion Gauge Protection Functions *)
-(* If the PG pressure is greater than the VG.PRO_SP then the gauge is disabled *)
-(* If the PG pressure is less than the VG.PRO_SP then the gauge is enabled *)
-(* This FB also implements some hysteresis so the gauge doesn't have rapid power cycling while near the turn on boundary *)
-IF PG.rPRESS <= IG.rPRO_SP AND PG.xPRESS_OK THEN
+(* The interlock condition is not evaluated here: the site holds the permit (see F_MX7M_ILK) *)
+(* and hands it in through i_xExtILK_OK. The block only follows the permit: the high voltage *)
+(* is enabled while the switch is on and the permit is held, and both the output and the *)
+(* switch are dropped as soon as the permit is withdrawn. *)
+IF i_xExtILK_OK THEN
     IG.q_xHV_DIS := IG.xHV_SW;
     IG.xILKOk := TRUE;
-ELSIF IG.q_xHV_DIS THEN
-    IF IG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR)  OR PG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) THEN
-        IG.q_xHV_DIS := FALSE;
-        IG.xHV_SW := FALSE;
-    END_IF
 ELSE
     IG.q_xHV_DIS := FALSE;
     IG.xHV_SW := FALSE;
@@ -130,7 +159,8 @@ ACT_Recover();]]></ST>
       <Implementation>
         <ST><![CDATA[// ILK logger
 IF (IG.xLog) THEN
-    IF NOT IG.xILKOk AND IG.q_xHV_DIS THEN
+    (* The permit was withdrawn while the high voltage was enabled: this block just dropped the gauge *)
+    IF NOT IG.xILKOk AND xPrevHVOn THEN
             fbLogger(sMsg:='Lost external interlock while gauge was on.', eSevr:=TcEventSeverity.Critical);
     END_IF
 
@@ -161,7 +191,8 @@ IF (IG.xLog) THEN
           END_CASE
       ePrevState := IG.eState;
       END_IF
-END_IF]]></ST>
+END_IF
+xPrevHVOn := IG.q_xHV_DIS;]]></ST>
       </Implementation>
     </Action>
     <Action Name="ACT_Persistent" Id="{ff82f030-759d-4d51-984f-cf72c5aaaa2d}">
