@@ -2,7 +2,14 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_SIP" Id="{474c5979-cc75-4ff6-9f68-7f6209db67bf}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a SAES SIP controller.
- Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+ Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr.
+ Objectives: drive the HV enable output only while the interlock gauge permits it, and hold that
+ output de-energized on a pump fault (start timeout or controller error) until the caller retries
+ from a known-safe state.
+ History: 2026-12-01 - latched the pump fault (xHVFault) ahead of the HV enable logic and forced
+                       q_xHVEna_DO, xHVEna_SW and xILKOk FALSE while it is set, so a fault can no
+                       longer leave the HV output energized (audit findings #1512).
+ *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_SIP Extends FB_Pump
 VAR_INPUT
@@ -29,11 +36,12 @@ VAR
  i_xError  AT %I* : BOOL;
 
 // For logging
-tTimeOutAction : F_TRIG;
+tTimeOutAction : R_TRIG; // Rising edge of tPumpStartTimeout.Q: the start timeout has expired
 tOverrideActivated : R_TRIG;
 
 tPumpStartTimeout : TON := (PT:=T#10s); // Timeout pump start if pressure < 1E-11 for more than 10s.
 MinPressure : REAL:= 1E-11; // Minimum readback pressure, pump must register pressure above this to be considered running
+xHVFault : BOOL; // Latched pump fault (start timeout or controller error): while TRUE the HV command and the physical HV enable output are held de-energized
 
 //Overrides
     tonOvrd	:	TON;
@@ -64,8 +72,33 @@ END_IF
 (* Interlock *)
 //stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
 
-(* Enable HV *)
-IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
+(* Pump fault. A pump-start timeout or a controller error (i_xError) must hold the HV enable
+ de-energized, so the fault is evaluated before the HV enable logic: the enable chain below takes
+ the fault branch on the same scan instead of leaving an earlier HV command set. *)
+tPumpStartTimeout(IN:=(NOT stPump.i_xHV_DI AND stPump.q_xHVEna_DO));
+tTimeOutAction(CLK:=tPumpStartTimeout.Q);
+IF tTimeOutAction.Q THEN  fbLogger(sMsg:='Pump time out.', eSevr:=TcEventSeverity.Critical); END_IF
+IF tPumpStartTimeout.Q OR i_xError THEN
+    xHVFault := TRUE;
+END_IF
+
+(* The latched fault clears only from a known-safe state: the caller asks for HV again (xHVEna_SW,
+ which the fault path below drops) while the interlock gauge permits HV and neither the start
+ timeout nor the controller error is active. Dropping the command on its own never clears it. *)
+IF xHVFault AND stPump.xHVEna_SW AND i_stGauge.xPRESS_OK
+   AND (i_stGauge.rPRESS <= stPump.rHVEna_SP) AND NOT tPumpStartTimeout.Q AND NOT i_xError THEN
+    xHVFault := FALSE;
+    fbLogger(sMsg:='Pump fault acknowledged, HV retry permitted.', eSevr:=TcEventSeverity.Warning);
+END_IF
+
+(* Enable HV. While the fault is latched the HV output, the HV command and the interlock-ok bit are
+ forced to their de-energized state before IO() maps the physical output, so a fault can never
+ leave the ion pump High Voltage energized. *)
+IF xHVFault THEN
+    stPump.q_xHVEna_DO := FALSE;
+    stPump.xHVEna_SW := FALSE;
+    stPump.xILKOk := FALSE;
+ELSIF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
     IF (stPump.xAutoOn) AND NOT (stPump.q_xHVEna_DO) THEN  stPump.q_xHVEna_DO := TRUE;
     ELSE stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
     END_IF
@@ -92,15 +125,8 @@ END_IF
 
 timer(IN:= NOT stPump.q_xHVEna_DO, PT:= T#1s);
 
-// TAW Experimental ion pump timeout
-tPumpStartTimeout(IN:=(NOT stPump.i_xHV_DI AND stPump.q_xHVEna_DO));
-tTimeOutAction(CLK:=tPumpStartTimeout.Q);
-IF tTimeOutAction.Q THEN  fbLogger(sMsg:='Pump time out.', eSevr:=TcEventSeverity.Critical); END_IF
-
-
-
 (*Pump STATE*)
-IF tPumpStartTimeout.Q OR i_xError  THEN //Pump timeout
+IF xHVFault THEN //Latched pump fault: report the fault while the HV output is held de-energized
     stPump.eState := pumpFAULT;
 ELSIF stPump.q_xHVEna_DO AND NOT stPump.i_xHV_DI THEN
     stPump.eState := pumpSTARTING;
