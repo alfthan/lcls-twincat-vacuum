@@ -1,0 +1,65 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_VGC_ILK" Id="{858f191b-5166-488e-bc19-a282360a53be}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_VGC_ILK - interlock permit for the isolation gate valve block FB_VGC.
+
+    PURPOSE
+        Single-purpose site interlock function for an isolation gate valve. Returns
+        TRUE only while every external interlock that guards the valve is satisfied,
+        and FALSE otherwise. This is the one place the site permits of a gate valve are
+        combined: FB_VGC takes the result on its single i_xILKPermit input and
+        evaluates no PMPS, EPS or other site interlock condition of its own.
+
+    USAGE
+        Call once per valve and wire the result straight into the valve block's
+        interlock permit input:
+
+            VGC(i_stUSG      := Gauge_US,
+                i_stDSG      := Gauge_DS,
+                i_xILKPermit := F_VGC_ILK(i_xPMPS_OK := xPMPS_OK,
+                                          i_xEPS_OK  := xEPS_OK,
+                                          i_xExt_OK  := xNeighbourVACFaultOK),
+                i_xOverrideMode := xSystemOverrideMode,
+                iq_stValve   => VGC_Status);
+
+        Hand in the permits the site derives elsewhere: the PMPS / EPS beam-transition
+        permit, the equipment protection system permit and any other external permit
+        (for a valve next to a fast shutter, that shutter's xVAC_FAULT_OK). The valve's
+        own vacuum protection (at-vacuum setpoints, hysteresis and the differential
+        pressure limit) is evaluated inside FB_VGC from its two gauge inputs and is not
+        part of this permit.
+
+    OBJECTIVES
+        - Externalise the interlock: reusable valve block FB_VGC only holds a permit
+          input, so the site decides what satisfies it.
+        - Fail safe: the permit defaults to FALSE and only satisfied conditions set it
+          TRUE, so an unwired input keeps the valve closed.
+        - One reviewable place for the gate-valve permits instead of one copy per
+          valve block.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1026 (task #848): the PMPS and EPS interlock
+            handling that FB_VGC embedded is evaluated here, and the valve block takes
+            the result on its single i_xILKPermit input.
+*)
+FUNCTION F_VGC_ILK : BOOL
+VAR_INPUT
+    i_xPMPS_OK  : BOOL;  // PMPS/EPS beam-transition permit: TRUE when no transition is required or the requested transition is authorized
+    i_xEPS_OK   : BOOL;  // External equipment protection system permit: TRUE when no EPS interlock is required, otherwise the EPS permit (fail safe: FALSE withdraws it)
+    i_xExt_OK   : BOOL;  // Other external permit, e.g. the neighbouring fast shutter's xVAC_FAULT_OK; TRUE when the condition is satisfied
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Fail safe: withdraw the permit first, then let satisfied conditions grant it. *)
+F_VGC_ILK := FALSE;
+
+IF i_xPMPS_OK AND i_xEPS_OK AND i_xExt_OK THEN
+    F_VGC_ILK := TRUE;
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
