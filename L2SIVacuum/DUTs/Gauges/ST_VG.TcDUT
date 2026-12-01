@@ -1,7 +1,37 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_VG" Id="{e8999049-eca7-4ca1-9a7c-26918f6aba1e}">
-    <Declaration><![CDATA[TYPE ST_VG :
+    <Declaration><![CDATA[(* ST_VG - interface structure for a single vacuum pressure gauge.
+
+Purpose:
+    One structure carries the complete command, status and protection data of a
+    vacuum gauge (pirani, cold cathode, hot cathode, baratron) so that gauge
+    function blocks, isolation valves and pumps interoperate without knowing the
+    individual gauge model.
+
+Usage:
+    A gauge function block (FB_9XX, FB_MKS500, FB_IMG401, FB_ITR90, ...) owns one
+    instance as a VAR_IN_OUT and fills the status members (rPRESS, xPRESS_OK,
+    xAT_VAC, eState); EPICS writes the control members (xHV_SW, xAutoOn, rVAC_SP,
+    rPRO_SP, rHYS_PR, xLog) through the pytmc pragmas. Other devices (isolation
+    valves, ion pumps, 2oo3 pressure voters) take the same instance as an
+    interlock input and read xPRESS_OK, xAT_VAC and rPRESS. All pressures and
+    pressure setpoints are in TORR (see the EGU entries in the pytmc pragmas);
+    timer values are expressed in milliseconds.
+
+Objectives:
+    Keep gauge data, setpoints and protection limits in one documented place,
+    expose the subset that crosses into EPICS with explicit units and ranges,
+    and let non-gauge devices interlock on flags that are meaningful for every
+    gauge type.
+
+History:
+    M. Ghaly, 2018-10-12: first release (gauge interface factored out of the
+    individual gauge function blocks).
+    2026-12-01: documented every member with its meaning and units and added
+    this header block. No member, type or default value was changed.
+*)
+TYPE ST_VG :
 STRUCT
     /// A general gauge structure is used to make the rest of the interlocking simpler. There are some parameters for cold cathodes that are not used by pirani.
     ///These features aren't disabled, they just aren't used, think child/parent classes.
@@ -14,21 +44,21 @@ STRUCT
     field: EGU "TORR"
     io: i;
     '}
-    rPRESS: REAL;  //This is the human-readable pressure
+    rPRESS: REAL;  // Human-readable pressure in TORR, scaled by the gauge FB from its raw reading
     {attribute 'pytmc' := '
     pv: AT_VAC;
     io: i;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     '}
-    xAT_VAC: BOOL;
+    xAT_VAC: BOOL;  // TRUE when the gauge is at vacuum (rPRESS below rVAC_SP); interlock flag read by valves and pumps
     {attribute 'pytmc' := '
     pv: PRESS_OK;
     field: ZNAM OFF;
     field: ONAM ON;
     io: i;
     '}
-    xPRESS_OK: BOOL;
+    xPRESS_OK: BOOL;  // TRUE when the pressure reading is valid for interlocking (derived from eState, or forced by xBAKEOUT)
     {attribute 'pytmc' := '
     pv: STATE;
     field: ZRST Off;
@@ -41,7 +71,7 @@ STRUCT
     field: SVST ValidLo;
     io: i;
     '}
-    eState	:	E_PressureState;
+    eState	:	E_PressureState;  // Gauge state reported by the gauge FB (E_PressureState: Off, GaugeDisconnected, OoR, PressInvalid, Starting, Valid, ValidHi, ValidLo)
     (* EPICS Controls *)
     {attribute 'pytmc' := '
     pv: HV_SW;
@@ -49,61 +79,57 @@ STRUCT
     field: ZNAM OFF;
     field: ONAM ON;
     '}
-    xHV_SW: BOOL; // High Voltage Switch from epics
+    xHV_SW: BOOL; // High voltage switch written from EPICS: TRUE requests the gauge high voltage on
     {attribute 'pytmc' := '
     pv: Auto_On;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io:io;
     '}
-    xAutoOn : BOOL := TRUE;
+    xAutoOn : BOOL := TRUE;  // Auto-recovery enable from EPICS (persisted): TRUE re-applies the previous HV state once the auto-on delay has elapsed
     {attribute 'pytmc' := '
     pv: AutoOn_timer;
     io:i;
     '}
-    iAutoOnTimer : INT;
+    iAutoOnTimer : INT;  // Auto-on (auto-recover) delay in milliseconds, published from the gauge FB recover timer preset; EPICS readback only
     /// Controls and I/Os
     {attribute 'pytmc' := '
     pv: PRESS_AI;
     io: i;
     '}
-    i_iPRESS_R  :INT; // input Pressure // Link to analog Input
+    i_iPRESS_R  :INT; // Raw pressure input value linked from the analog input / fieldbus module (unscaled INT)
     {attribute 'pytmc' := '
     pv: HV_ON;
     io: i;
     '}
-    i_xHV_ON	: BOOL; //  True when High Voltage is on
+    i_xHV_ON	: BOOL; // Raw gauge status input: TRUE while the gauge reports high voltage on
     {attribute 'pytmc' := '
     pv: DISC_ACTIVE;
     field: ZNAM NO DISC;
     field: ONAM DISC ACTIVE;
     io: i;
     '}
-    i_xDisc_Active : BOOL;// Discharge Current Active
+    i_xDisc_Active : BOOL;// Raw gauge status input: TRUE while the discharge current is active (gauge lit, reading may be trusted)
     {attribute 'pytmc' := '
     pv: HV_DIS_DO;
     io: i;
     field: ZNAM FALSE ;
     field: ONAM TRUE ;
     '}
-    q_xHV_DIS : BOOL; // Enable High Voltage when True
+    q_xHV_DIS : BOOL; // High voltage enable output: TRUE enables the gauge high voltage (linked to the HV enable relay), FALSE disables it
     //
-    wHV_RO: WORD;
+    wHV_RO: WORD;  // Legacy high voltage read-back word: nothing in L2SIVacuum reads or writes it, so it is unused/reserved (raw WORD, no scaling)
 
-    /// Bakeout bit
-    xBAKEOUT: BOOL;
+    xBAKEOUT: BOOL;  // Bakeout bit: TRUE during a chamber bakeout, which forces the pressure-OK flags in the cold cathode FBs
 
-    //enum for gauge type - will replace iType
-    eTYPE: Gauge_Type := PG907;
-    //Gauge type, deprecated (default to pirani)
-    iTYPE: INT := 2;
-    // Index location of the associated Pirani Gauge
-    wPG: WORD;
+    eTYPE: Gauge_Type := PG907;  // Gauge type (Gauge_Type: PG722B baratron, IG903 cold cathode, PG907 pirani, IG909 hot cathode, PG925 micro-pirani); replaces iTYPE
+    iTYPE: INT := 2;  // Gauge type, deprecated (2 = pirani); superseded by eTYPE and unused by the current gauge FBs
+    wPG: WORD;  // Index location of the associated Pirani gauge (device index; currently unused)
 
 
-    xTurnOnTime: BOOL;/// Turn on Timers for cold cathode warmup
+    xTurnOnTime: BOOL;  // TRUE once the cold cathode warm-up timer has expired (gauge is up to temperature and may be trusted)
 
-    iVacSp	:	INT;/// At vacuum setpoint for all gauges
+    iVacSp	:	INT;  // At vacuum setpoint for all gauges as a raw integer (legacy copy of rVAC_SP, in TORR; unused by the current gauge FBs)
     {attribute 'pytmc' := '
     pv: VAC_SP;
     io:io;
@@ -113,8 +139,7 @@ STRUCT
     field: EGU "TORR"
     autosave_pass1: VAL DESC
     '}
-    rVAC_SP: REAL := 0.001; /// At vacuum setpoint for all gauges
-    /// Protection setpoint for ion gauges at which the gauge turns off, not used for pirani
+    rVAC_SP: REAL := 0.001;  // At vacuum setpoint for all gauges in TORR (EPICS writable, autosaved); rPRESS below this value sets xAT_VAC
     {attribute 'pytmc' := '
     pv: PRO_SP;
     io: io;
@@ -124,7 +149,7 @@ STRUCT
     field: EGU "TORR"
     autosave_pass1: VAL DESC
     '}
-    rPRO_SP: REAL := 0.001;
+    rPRO_SP: REAL := 0.001;  // Protection setpoint in TORR for ion and cold cathode gauges at which the gauge high voltage turns off (not used by pirani)
     {attribute 'pytmc' := '
     pv: SP_HYS;
     io: io;
@@ -134,27 +159,24 @@ STRUCT
     field: EGU "TORR"
     autosave_pass1: VAL DESC
     '}
-    /// Protection setpoint hysteresis
-    rHYS_PR: REAL := 0.001;
+    rHYS_PR: REAL := 0.001;  // Protection setpoint hysteresis in TORR: the gauge high voltage is only switched off above rPRO_SP + rHYS_PR, avoiding rapid power cycling
     {attribute 'pytmc' := '
     pv: ILK_OK;
     field: ZNAM NOT OK ;
     field: ONAM OK ;
     io: i;
     '}
-    xILKOk	:	BOOL; (* also a control *)
+    xILKOk	:	BOOL;  // Gauge protection permit: TRUE when setpoint protection allows the gauge high voltage on (also an EPICS control)
     {attribute 'pytmc' := '
     pv: LOGGER;
     io: io;
     field: ZNAM OFF ;
     field: ONAM ON ;
     '}
-    xLog : BOOL:=TRUE;
-    //Required for other devices using this gauge as interlock
-    sPath: STRING;
+    xLog : BOOL:=TRUE;  // Enable logging of gauge state changes through the shared logger (EPICS writable)
+    sPath: STRING;  // Device path/name of this gauge, used to identify it in the interlock messages of other devices
 
-    /// Full scale pressure in Torr for baratron pressure conversion
-    rFULL_SCALE: REAL := 1000;
+    rFULL_SCALE: REAL := 1000;  // Full scale pressure in TORR, used for the baratron (0-10 V) pressure conversion
 
 END_STRUCT
 END_TYPE
