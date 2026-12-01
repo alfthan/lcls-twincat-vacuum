@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_PTM_Agilent_ILK" Id="{3c8d2f61-6a4b-4d0e-9c17-5b2a7e94f3d8}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_PTM_Agilent_ILK - external interlock permit for an Agilent TV turbo pump.
+
+    PURPOSE
+        Single-purpose site interlock function for one turbo pump backed by a Pirani
+        gauge. Returns TRUE only while the backing pressure is acceptable, i.e. the
+        gauge reports a valid reading (xPRESS_OK) below the pump's backing-pressure
+        setpoint, with that setpoint clamped to the site maximum backing pressure.
+
+    USAGE
+        Call once per pump and wire the result straight into the pump's external
+        interlock permit:
+
+            fb_PTM_Agilent(i_xExtILKOk := F_PTM_Agilent_ILK(
+                                i_rBackingPressureSP  := fb_PTM_Agilent.iq_stPtm.rBackingPressureSP,
+                                i_rMaxBackingPressure := rSiteMaxBackingPressure,
+                                i_stBackingGauge      := stBackingGauge),
+                            iq_stPtm => );
+
+        AND any further site permissive into the same call site rather than adding it
+        here, so that this function stays single purpose and reviewable.
+
+    OBJECTIVES
+        - Externalises the interlock: the reusable pump block FB_PTM_Agilent holds only
+          the permit input and no longer consumes a gauge or a site maximum backing
+          pressure of its own.
+        - Fail safe: the permit is FALSE unless the gauge validity bit is TRUE and the
+          pressure is strictly below the limit, so a disconnected gauge, an invalid
+          reading or a NaN/Inf pressure withdraws the permit.
+        - Preserves the limit the pump block used to apply: the requested setpoint is
+          clamped with Min against the site maximum before it is compared, the same
+          rule FB_PTM_Agilent.BackingPressureSetPoint implemented.
+        - No debounce: the permit drops on the first scan the pressure reaches the
+          setpoint. The 5 s TON the pump block used to apply only delayed the trip, so
+          the pump could start and run for up to 5 s against a bad backing pressure.
+          A site with a noisy gauge time-qualifies the permit at the call site.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1510 (task #719): FB_PTM_Agilent embedded
+            i_stGauge/i_rMaxBackingPressure and its inline backing-pressure check was
+            commented out, so the pump could start with no backing-pressure interlock.
+
+    NOTE
+        rPRESS is compared directly, so a NaN/Inf reading fails the comparison and
+        withdraws the permit. Sanitising the raw gauge input stays with the gauge block
+        that produces ST_VG, which owns xPRESS_OK.
+*)
+FUNCTION F_PTM_Agilent_ILK : BOOL
+VAR_INPUT
+    i_rBackingPressureSP  : REAL;    // Pump backing-pressure setpoint, from ST_PTM.rBackingPressureSP [Torr]
+    i_rMaxBackingPressure : REAL;    // Site maximum allowed backing pressure [Torr]
+    i_stBackingGauge      : ST_VG;   // Pirani backing gauge readback for this pump
+END_VAR
+VAR
+    rEffBackingPressureSP : REAL;    // Setpoint clamped to the site maximum [Torr]
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Clamp the requested setpoint to the site maximum before comparing, the same Min
+FB_PTM_Agilent.BackingPressureSetPoint applied. *)
+rEffBackingPressureSP := MIN(i_rBackingPressureSP, i_rMaxBackingPressure);
+
+(* Fail safe: permit withdrawn unless the gauge is valid and the pressure is below
+the effective setpoint. *)
+F_PTM_Agilent_ILK := i_stBackingGauge.xPRESS_OK AND
+                     (i_stBackingGauge.rPRESS < rEffBackingPressureSP);
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
