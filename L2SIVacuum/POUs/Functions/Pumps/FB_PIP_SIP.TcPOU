@@ -136,16 +136,16 @@ when the Pump permission goes true for more than ten seconds consistently, remov
 
 tonDelOK(IN:=stPump.xILKOk, PT:=T#10S);
 rtOK(CLK:=tonDelOK.Q);
-IF rtOK.Q AND stPump.pv_xOvrdStart THEN
-    stPump.pv_xOvrdStart :=FALSE;
+IF rtOK.Q AND stPump.xOvrdStart THEN
+    stPump.xOvrdStart :=FALSE;
     if (stPump.eState = pumpRUNNING) AND (i_xOverrideMode) THEN stPump.xHVEna_SW:= TRUE; END_IF
     //Log
     fbLogger(sMsg:='Override expired', eSevr:=TcEventSeverity.Warning);
 END_IF
 // Release the Force DO bit when the system override is false
-IF NOT(i_xOverrideMode) THEN stPump.pv_xOvrdStart :=FALSE; END_IF
+IF NOT(i_xOverrideMode) THEN stPump.xOvrdStart :=FALSE; END_IF
 //Override timer
-tonOvrd(IN:= stPump.pv_xOvrdStart, PT:=tOvrd);
+tonOvrd(IN:= stPump.xOvrdStart, PT:=tOvrd);
 ]]></ST>
       </Implementation>
     </Action>
@@ -247,7 +247,7 @@ q_IG.sPath := This^.stPump.sPath;
 stPump.xError := i_xError;// (stPump.eState = pumpFAULT);
 stPump.xOverrideMode := i_xOverrideMode;
 (*inputs*)
-stPump.i_iPRESS:=	i_iPRESS;
+stPump.i_rPRESS:=	i_iPRESS;
 stPump.i_xHV_DI:=	i_xIP_ON;
 (*output*)
 q_xHVEna_DO:=  stPump.q_xHVEna_DO; //According to Manual pin should be grounded to activate function

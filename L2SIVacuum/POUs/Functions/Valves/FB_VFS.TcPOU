@@ -71,7 +71,7 @@ VAR
     i_xVetoValveClosed AT%I*: BOOL;
 
     // Interface
-    i_xPress_OK AT%I*:BOOL; (*To be linked to the Fast sensor structure signal IG.xPRESS_OK, to make sure that the device is connected*)
+    i_xPress_OK AT%I*:BOOL; (*To be linked to the Fast sensor structure signal i_stVG.xPRESS_OK, to make sure that the device is connected*)
     i_xOPN_SW AT%I*:BOOL;
     i_xCLS_SW AT%I*:BOOL; (*external open signal e.g epics*)
     i_xVAC_FAULT_Reset	AT%I*: BOOL;(*Valve Vacuum OK, is set to False when there is Vacuum Fault*)

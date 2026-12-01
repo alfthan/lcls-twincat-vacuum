@@ -78,7 +78,7 @@ STRUCT
     field: ZNAM FALSE;
     field: ONAM FORCE START;
     '}
-    pv_xOvrdStart	:	BOOL;
+    xOvrdStart	:	BOOL; // Force start override command (TRUE = override requested)
 
 
     {attribute 'pytmc' := '
@@ -125,7 +125,7 @@ STRUCT
     pv: PRESS_AI;
     io: i;
     '}
-    i_iPRESS: REAL;  //
+    i_rPRESS: REAL;  // Raw pressure input from the analog input, in ADC bits
     {attribute 'pytmc' := '
     pv: HV_DI;
     field: ZNAM FALSE;

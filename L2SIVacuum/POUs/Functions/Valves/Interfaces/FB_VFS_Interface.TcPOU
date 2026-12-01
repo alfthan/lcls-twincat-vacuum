@@ -5,8 +5,8 @@
 (*for FAST shutter control*)
 FUNCTION_BLOCK FB_VFS_Interface EXTENDS FB_Valve
 VAR_INPUT
-    IG : ST_VG; // The MKS422 Cold Cathode Data Structure
-    Veto_Valve: ST_VGC;// The VGC structure for the Veto Valve
+    i_stVG : ST_VG; // Input: the MKS422 Cold Cathode gauge data structure (pressure status and device path)
+    i_stVGCVeto : ST_VGC; // Input: the VGC structure of the veto valve
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := '
@@ -55,7 +55,7 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(*soft IO Mapping*)
 
-q_xPRESS_OK := IG.xPRESS_OK;
+q_xPRESS_OK := i_stVG.xPRESS_OK;
 
 (* Soft IO Mapping*)
 IO();
@@ -149,22 +149,22 @@ q_xCLS_SW:= iq_stValve.xCLS_SW;
 q_xVAC_FAULT_Reset :=  iq_stValve.pv_xAlmRst;
 q_xOverrideMode :=iq_stValve.xOverrideMode;
 q_xOverrideOpen := iq_stValve.pv_xOvrdOpn ;
-iq_stValve.sGFS := IG.sPath;
+iq_stValve.sGFS := i_stVG.sPath;
 
 (*update values*)
 iq_stValve.xOPN_OK := xOPN_OK;
 
 (*Veto*)
 (*VETO Devices*)
-q_xVetoValveOpenDO := Veto_Valve.q_xOPN_DO;
-q_xVetoValveClosed := Veto_Valve.i_xClsLS;
+q_xVetoValveOpenDO := i_stVGCVeto.q_xOPN_DO;
+q_xVetoValveClosed := i_stVGCVeto.i_xClsLS;
 
 //reset the commands
 IF ( iq_stValve.i_xOpnLS) THEN iq_stValve.pv_xOPN_SW := FALSE; END_IF
 IF ( iq_stValve.i_xClsLS) THEN iq_stValve.xCLS_SW := FALSE; END_IF
 
 //Veto device name
-iq_stValve.sVetoDeviceName := Veto_Valve.sDevName;
+iq_stValve.sVetoDeviceName := i_stVGCVeto.sDevName;
 ]]></ST>
       </Implementation>
     </Action>

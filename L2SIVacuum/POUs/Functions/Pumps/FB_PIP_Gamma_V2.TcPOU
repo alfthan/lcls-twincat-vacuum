@@ -116,7 +116,7 @@ q_IG.sPath := This^.stPump.sPath;
         <ST><![CDATA[stPump.xError := (stPump.eState = pumpFAULT);
 
 (*inputs*)
-stPump.i_iPRESS:=	i_iPRESS;
+stPump.i_rPRESS:=	i_iPRESS;
 stPump.i_xHV_DI:=	i_xSP_DI;
 
  This^.stPump.sPath:= sPath;]]></ST>
