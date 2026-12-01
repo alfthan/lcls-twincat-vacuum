@@ -4,17 +4,17 @@
     <Declaration><![CDATA[TYPE E_PressureState :
 (
     // Invalid states
-    Off,//	 //gc_GaugeValidState - 1,
-    GaugeDisconnected, //gc_GaugeValidState -2,
-    OoR, //gc_GaugeValidState -6,
+    Off,//	 //gc_iGaugeValidState - 1,
+    GaugeDisconnected, //gc_iGaugeValidState -2,
+    OoR, //gc_iGaugeValidState -6,
     // Ion gauges
-    PressInvalid, //gc_GaugeValidState - 3,
-    Starting, //gc_GaugeValidState - 4
+    PressInvalid, //gc_iGaugeValidState - 3,
+    Starting, //gc_iGaugeValidState - 4
 
     //Valid States (Positive)
-    Valid, // gc_GaugeValidState set in "Global Variable Folder: Constants"
-    ValidHi, //gc_GaugeValidState + 1,
-    ValidLo //gc_GaugeValidState + 2,
+    Valid, // gc_iGaugeValidState set in "Global Variable Folder: Constants_GVL"
+    ValidHi, //gc_iGaugeValidState + 1,
+    ValidLo //gc_iGaugeValidState + 2,
 
 ) INT;
 END_TYPE

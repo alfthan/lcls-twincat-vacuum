@@ -51,7 +51,7 @@ ELSE
 END_IF
 
 // Legacy Press OK boolean eval
-VG.xPRESS_OK := VG.eState >= gc_GaugeValidState;
+VG.xPRESS_OK := VG.eState >= gc_iGaugeValidState;
 
 (*IO Soft Mapping*)
 ACT_IO();]]></ST>

@@ -178,7 +178,7 @@
     <Compile Include="DUTs\Valves\VAT590\ST_VCN_VAT590.TcDUT">
       <SubType>Code</SubType>
     </Compile>
-    <Compile Include="GVLs\Constants.TcGVL">
+    <Compile Include="GVLs\Constants_GVL.TcGVL">
       <SubType>Code</SubType>
       <LinkAlways>true</LinkAlways>
     </Compile>
