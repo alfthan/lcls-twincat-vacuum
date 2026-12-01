@@ -1,12 +1,46 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PIP_SIP" Id="{474c5979-cc75-4ff6-9f68-7f6209db67bf}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block does basic controls FOR the ION pump connected to a SAES SIP controller.
- Provides interlocking interface. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+    <Declaration><![CDATA[(*
+    FB_PIP_SIP - basic high-voltage control for an ion pump driven by a SAES SIP controller.
+
+    PURPOSE
+        Owns the SIP controller's IO, run/stop state, diagnostics and protective
+        shut-off. High voltage is commanded on only while the external interlock
+        permit i_xILKPermit is TRUE; the block evaluates no site-specific
+        interlock condition of its own.
+
+    USAGE
+        Wire the permit input to the site's single-purpose interlock function:
+
+            SIP(i_stGauge := Gauge_ILK,
+                i_xILKPermit := F_PIP_SIP_ILK(i_stGauge := Gauge_ILK,
+                                              i_rHVEna_SP := SIP.stPump.rHVEna_SP),
+                i_xOverrideMode := xSystemOverrideMode,
+                stPump => ,
+                q_IG => );
+
+        An unwired permit (the default) keeps the high voltage off.
+
+    OBJECTIVES
+        - Externalise the interlock: this reusable block only holds a permit
+          input, the site decides what satisfies it (F_PIP_SIP_ILK for a SIP).
+        - Clamp the HV-enable setpoint to the SAES manual ceiling of 1.0E-4 Torr
+          before it is used.
+        - Keep the ion pump's own protection: a running pump switches off when
+          its own pressure readback rises above setpoint plus hysteresis.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Interlock externalised for audit finding #1513 (task #758): the
+            gauge/pressure comparison moved to F_PIP_SIP_ILK and the block now
+            takes the result on i_xILKPermit instead of evaluating it internally.
+*)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PIP_SIP Extends FB_Pump
 VAR_INPUT
-    i_stGauge	:	ST_VG; //Ion or Pirani gauge for pump interlock
+    i_stGauge	:	ST_VG; //Ion or Pirani gauge that watches the pump inlet; only its path is published as ILK_DEVICE, the permit comes from i_xILKPermit
+    i_xILKPermit	:	BOOL; //Interlock permit from F_PIP_SIP_ILK; high voltage is enabled only while TRUE (defaults FALSE)
     i_xOverrideMode : BOOL; (*To be linked to global override bit. This Overrides Vacuum interlock logic*)
 END_VAR
 VAR_OUTPUT
@@ -54,7 +88,8 @@ END_VAR
 
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* Does Gamma Ion pump HV interlock. Enable HV only when interlock gauge press is less than 1.0E-4 Torr *)
+      <ST><![CDATA[(* SIP ion pump HV control. High voltage is enabled only while the external permit i_xILKPermit
+(F_PIP_SIP_ILK) is TRUE, so no site interlock condition is evaluated here. *)
 
 (*Ensures the set point is not higher than 1.0E-4*)
 IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
@@ -62,10 +97,10 @@ IF (stPump.rHVEna_SP > rDefaultHVEna_SP) THEN
 END_IF
 
 (* Interlock *)
-//stPump.xHV_ExtIlk  := i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= stPump.rHVEna_SP);//AND NOT tPumpStartTimeout.Q); //ADP
+(*The interlock permit is evaluated outside this block, see F_PIP_SIP_ILK*)
 
 (* Enable HV *)
-IF i_stGauge.rPRESS <= stPump.rHVEna_SP AND i_stGauge.xPRESS_OK THEN
+IF i_xILKPermit THEN
     IF (stPump.xAutoOn) AND NOT (stPump.q_xHVEna_DO) THEN  stPump.q_xHVEna_DO := TRUE;
     ELSE stPump.q_xHVEna_DO := stPump.xHVEna_SW OR ((tonOvrd.Q AND i_xOverrideMode));
     END_IF

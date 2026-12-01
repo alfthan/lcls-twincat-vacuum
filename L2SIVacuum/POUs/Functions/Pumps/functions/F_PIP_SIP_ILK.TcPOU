@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_PIP_SIP_ILK" Id="{49a5822d-e819-4b82-9e79-c00b7a3ea530}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_PIP_SIP_ILK - high-voltage permit for an ion pump driven by a SAES SIP controller.
+
+    PURPOSE
+        Single-purpose site interlock function for a SAES SIP ion pump. Returns
+        TRUE only while the gauge that watches the pump inlet reports a valid
+        pressure at or below the HV-enable setpoint, and FALSE otherwise. This is
+        the one place the SIP HV condition is evaluated: FB_PIP_SIP evaluates no
+        pressure condition of its own.
+
+    USAGE
+        Call once per pump and wire the result straight into the pump block's
+        interlock permit input:
+
+            SIP(i_stGauge := Gauge_ILK,
+                i_xILKPermit := F_PIP_SIP_ILK(i_stGauge := Gauge_ILK,
+                                              i_rHVEna_SP := SIP.stPump.rHVEna_SP),
+                i_xOverrideMode := xSystemOverrideMode,
+                stPump => ,
+                q_IG => );
+
+        Hand in the sanitized gauge struct (one that reports xPRESS_OK only for a
+        trusted reading) and the setpoint the pump block holds in
+        stPump.rHVEna_SP. FB_PIP_SIP clamps that setpoint to the SAES manual
+        ceiling of 1.0E-4 Torr, so the value read back from the block is already
+        the effective one.
+
+    OBJECTIVES
+        - Externalise the interlock: reusable pump block FB_PIP_SIP only holds a
+          permit input, so the site decides what satisfies it.
+        - Fail safe: the permit defaults to FALSE and only a satisfied condition
+          sets it TRUE, so an unwired permit leaves the high voltage off.
+        - Conditions, unchanged from FB_PIP_SIP where they were defined: the
+          interlock gauge reports xPRESS_OK and rPRESS <= setpoint.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1513 (task #758): move the gauge/pressure
+            comparison out of FB_PIP_SIP into this function so the pump block
+            holds no site-specific interlock condition.
+*)
+FUNCTION F_PIP_SIP_ILK : BOOL
+VAR_INPUT
+    i_stGauge   : ST_VG;  // Ion or Pirani gauge that watches the pump inlet
+    i_rHVEna_SP : REAL;   // HV-enable pressure setpoint in Torr (normally stPump.rHVEna_SP)
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Fail safe: withdraw the permit first, then let a satisfied condition grant it. *)
+F_PIP_SIP_ILK := FALSE;
+
+IF i_stGauge.xPRESS_OK AND (i_stGauge.rPRESS <= i_rHVEna_SP) THEN
+    F_PIP_SIP_ILK := TRUE;
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

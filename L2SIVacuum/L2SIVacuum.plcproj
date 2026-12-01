@@ -372,6 +372,9 @@
     <Compile Include="POUs\Functions\Pumps\functions\FB_TurboExtLogic.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="POUs\Functions\Pumps\functions\F_PIP_SIP_ILK.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="POUs\Functions\Pumps\functions\F_TurboExtILK_NO.TcPOU">
       <SubType>Code</SubType>
     </Compile>
@@ -574,6 +577,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Pumps\FB_PIP_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="UnitTests\Pumps\FB_PIP_SIP_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="UnitTests\Pumps\FB_PTM_Test.TcPOU">

@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PIP_SIP_Test" Id="{d87431cb-f888-46a3-8dbc-7e151fd80da8}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    FB_PIP_SIP_Test - unit tests for the SAES SIP ion pump block and its permit function.
+
+    PURPOSE
+        Exercises FB_PIP_SIP's external interlock permit input and the
+        F_PIP_SIP_ILK function that satisfies it, so that the refactor of audit
+        finding #1513 keeps the HV-enable behaviour it replaced.
+
+    USAGE
+        Instantiated in PRG_Test and run by TcUnit.
+
+    OBJECTIVES
+        - No permit (the input default) leaves the high voltage off.
+        - A satisfied permit enables the high voltage.
+        - Losing the permit while running switches the high voltage off.
+        - F_PIP_SIP_ILK grants the permit only for a valid reading at or below
+          the setpoint.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1513 (task #758): cover the permit input
+            that replaced the gauge comparison embedded in FB_PIP_SIP.
+*)
+FUNCTION_BLOCK FB_PIP_SIP_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    stGauge_ILK\t:\tST_VG; // Interlock gauge handed to the permit function and the pump block
+    rHVEna_SP\t:\tREAL := 1.0E-4; // Interlock setpoint used by the permit-function tests
+    SIP_NoPermit\t:\tFB_PIP_SIP; // Block instance run without a permit
+    SIP_WithPermit\t:\tFB_PIP_SIP; // Block instance run with the permit satisfied throughout
+    SIP_PermitLost\t:\tFB_PIP_SIP; // Block instance that loses the permit while running
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_ILKFunction();
+M_NoPermit();
+M_WithPermit();
+M_PermitLost();]]></ST>
+    </Implementation>
+    <Method Name="M_ILKFunction" Id="{66051305-18a6-4d5e-9264-aa4c76e48dac}">
+      <Declaration><![CDATA[(* Truth table of the extracted HV-enable permit condition.
+
+    OBJECTIVES
+        - A valid reading at or below the setpoint grants the permit.
+        - A reading above the setpoint, or an invalid gauge, withholds it.
+*)
+METHOD M_ILKFunction
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_SIP_ILK_Function');
+This^.stGauge_ILK.xPRESS_OK := TRUE;
+This^.stGauge_ILK.rPRESS := 1E-6;
+AssertTrue(F_PIP_SIP_ILK(i_stGauge := This^.stGauge_ILK, i_rHVEna_SP := This^.rHVEna_SP),
+           'permit withheld for a valid reading below the setpoint');
+
+(* The comparison is inclusive, as it was inside FB_PIP_SIP. *)
+This^.stGauge_ILK.rPRESS := This^.rHVEna_SP;
+AssertTrue(F_PIP_SIP_ILK(i_stGauge := This^.stGauge_ILK, i_rHVEna_SP := This^.rHVEna_SP),
+           'permit withheld for a valid reading at the setpoint');
+
+This^.stGauge_ILK.rPRESS := 1E-3;
+AssertFalse(F_PIP_SIP_ILK(i_stGauge := This^.stGauge_ILK, i_rHVEna_SP := This^.rHVEna_SP),
+            'permit granted for a reading above the setpoint');
+
+This^.stGauge_ILK.rPRESS := 1E-6;
+This^.stGauge_ILK.xPRESS_OK := FALSE;
+AssertFalse(F_PIP_SIP_ILK(i_stGauge := This^.stGauge_ILK, i_rHVEna_SP := This^.rHVEna_SP),
+            'permit granted for an invalid gauge reading');
+TEST_FINISHED_NAMED('PIP_SIP_ILK_Function');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_NoPermit" Id="{8616cbb0-2a47-4e3e-b8a6-f10dbab318eb}">
+      <Declaration><![CDATA[(* No interlock permit handed to the pump block.
+
+    OBJECTIVES
+        - An unwired permit keeps ILK_OK FALSE and the high voltage off, even
+          with a gauge that would satisfy the permit.
+*)
+METHOD M_NoPermit
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_SIP_No_Permit');
+This^.stGauge_ILK.xPRESS_OK := TRUE;
+This^.stGauge_ILK.rPRESS := 1E-9;
+This^.SIP_NoPermit(i_stGauge := This^.stGauge_ILK,
+                   i_xILKPermit := FALSE,
+                   i_xOverrideMode := FALSE,
+                   stPump => ,
+                   q_IG => );
+AssertFalse(This^.SIP_NoPermit.stPump.xILKOk, 'PIP_SIP ILK_OK set without an interlock permit');
+AssertFalse(This^.SIP_NoPermit.stPump.q_xHVEna_DO, 'PIP_SIP HV enabled without an interlock permit');
+TEST_FINISHED_NAMED('PIP_SIP_No_Permit');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_PermitLost" Id="{2f0b0c58-3f2d-4e0c-9d1f-5a1f0b7c9e11}">
+      <Declaration><![CDATA[(* Permit withdrawn while the pump is running.
+
+    OBJECTIVES
+        - A pump started on a satisfied permit drops the high voltage on the
+          cycle the permit is lost, and the run command is cleared with it.
+*)
+METHOD M_PermitLost
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_SIP_Permit_Lost');
+This^.stGauge_ILK.xPRESS_OK := TRUE;
+This^.stGauge_ILK.rPRESS := 1E-9;
+
+(* Cycle 1: permit satisfied, the pump takes high voltage. *)
+This^.SIP_PermitLost(i_stGauge := This^.stGauge_ILK,
+                     i_xILKPermit := TRUE,
+                     i_xOverrideMode := FALSE,
+                     stPump => ,
+                     q_IG => );
+AssertTrue(This^.SIP_PermitLost.stPump.q_xHVEna_DO, 'PIP_SIP HV not enabled with a satisfied permit');
+
+(* Cycle 2: the permit is withdrawn. *)
+This^.SIP_PermitLost(i_stGauge := This^.stGauge_ILK,
+                     i_xILKPermit := FALSE,
+                     i_xOverrideMode := FALSE,
+                     stPump => ,
+                     q_IG => );
+AssertFalse(This^.SIP_PermitLost.stPump.q_xHVEna_DO, 'PIP_SIP HV stayed on after the permit was lost');
+AssertFalse(This^.SIP_PermitLost.stPump.xHVEna_SW, 'PIP_SIP run command survived the lost permit');
+TEST_FINISHED_NAMED('PIP_SIP_Permit_Lost');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_WithPermit" Id="{8d3f6c1a-5e24-4f77-b0a9-3c2d6e5f7a90}">
+      <Declaration><![CDATA[(* A satisfied interlock permit handed to the pump block.
+
+    OBJECTIVES
+        - ILK_OK is reported and the high voltage is switched on.
+*)
+METHOD M_WithPermit
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('PIP_SIP_With_Permit');
+This^.stGauge_ILK.xPRESS_OK := TRUE;
+This^.stGauge_ILK.rPRESS := 1E-9;
+This^.SIP_WithPermit(i_stGauge := This^.stGauge_ILK,
+                     i_xILKPermit := TRUE,
+                     i_xOverrideMode := FALSE,
+                     stPump => ,
+                     q_IG => );
+AssertTrue(This^.SIP_WithPermit.stPump.xILKOk, 'PIP_SIP ILK_OK not set with a satisfied permit');
+AssertTrue(This^.SIP_WithPermit.stPump.q_xHVEna_DO, 'PIP_SIP HV not enabled with a satisfied permit');
+TEST_FINISHED_NAMED('PIP_SIP_With_Permit');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
