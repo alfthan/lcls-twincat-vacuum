@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VGC_AP" Id="{35834045-fb1e-4ba9-a4dc-abf7b4af153b}" SpecialFunc="None">
     <Declaration><![CDATA[(*Deprectated*)
@@ -61,7 +61,7 @@ VAR
     fbFF    :    FB_FastFault :=(
         i_DevName := 'VGC Aptr',
         i_Desc := 'Fault occurs when the valve is not in open state',
-        i_TypeCode := 16#1010);
+        i_TypeCode := 16#1010, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     //g_FastFaultOutput1	:	FB_HardwareFFOutput;
 
     {attribute 'instance-path'}

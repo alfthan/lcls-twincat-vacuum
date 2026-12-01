@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VGC_2S" Id="{354eb9e9-ed86-48ed-95be-ed5a714fad20}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block implements basic functionality for Isolation Gate Valves with 2 pressure setpoints*)
@@ -69,7 +69,7 @@ VAR
     bptm: BeamParameterTransitionManager;
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when the valve is not in open state',
-        i_TypeCode := 16#1010);
+        i_TypeCode := 16#1010, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     //g_FastFaultOutput1	:	FB_HardwareFFOutput;
 
     {attribute 'instance-path'}

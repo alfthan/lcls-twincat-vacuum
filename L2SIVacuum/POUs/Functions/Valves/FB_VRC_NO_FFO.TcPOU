@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VRC_NO_FFO" Id="{c495bbea-0449-471b-ac8a-8e043f5385ad}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block is different from the regular VRC in that CLOSING must be permitted. *)
@@ -26,7 +26,7 @@ VAR
     FFO    :    FB_FastFault :=(
         i_DevName := 'VRC_NO_FFO',
         i_Desc := 'Fault occurs when the valve is not in safe state',
-        i_TypeCode := 16#1010);
+        i_TypeCode := 16#1010, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     xMPS_OK:	BOOL; (*MPS Fast OK, is set when the Valve is Open*)
 
 END_VAR]]></Declaration>

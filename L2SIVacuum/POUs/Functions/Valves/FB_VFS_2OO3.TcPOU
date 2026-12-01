@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VFS_2OO3" Id="{49c99ac3-de9e-429f-8ce1-1cbcf3f0f700}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block implements basic functionality for Fast Shutter/Valves*)
@@ -33,7 +33,7 @@ VAR
     fbFF : FB_FastFault :=(
         i_DevName := 'VFS',
         i_Desc := 'Fault occurs when fast valve is not in open state',
-        i_TypeCode := 16#1010);
+        i_TypeCode := 16#1010, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 
     rDiffPressAllowed : REAL := 22.5;     //Torr, Default value comes from Vat Valve Manual
     rDiffPress : REAL;                    //Current pressure
