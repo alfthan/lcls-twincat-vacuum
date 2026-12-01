@@ -20,11 +20,12 @@ Usage:
     caller or from EPICS. All pressures and pressure setpoints are in TORR, the unit
     declared by the EGU "TORR" and the 0..1000 range of the BP_SP / IP_SP pytmc pragmas
     in ST_PTM.
-    This type carries no pytmc pragma, so nothing here reaches EPICS as-is: the
-    published Agilent turbo interface is ST_AgilentPTM (START, R1Status, R2Status, LSPD,
-    LSPD_DO, XSS_DO, FaultLock, ErrorMessage, Power_MON plus the inherited PVs), which
-    FB_PTM_Agilent uses. No POU in L2SIVacuum declares an ST_AgilentPTM_01 instance at
-    present.
+    The members declared below carry no pytmc pragma, so the Agilent-specific signals do
+    not reach EPICS on their own; the members inherited from ST_PTM keep their PVs
+    (RUN_SW, RST_SW, RUN_DO, ILK_OK, BP_SP, IP_SP, STATE, ...). The published Agilent
+    turbo interface is ST_AgilentPTM (START, R1Status, R2Status, LSPD, LSPD_DO, XSS_DO,
+    FaultLock, ErrorMessage, Power_MON plus the inherited PVs), which FB_PTM_Agilent
+    uses. No POU in L2SIVacuum declares an ST_AgilentPTM_01 instance at present.
 
 Objectives:
     1. keep the Agilent controller signals and the pump pressure setpoints in one named
@@ -37,12 +38,15 @@ Objectives:
 History:
     M. Ghaly, 2018-10-12: ST_AgilentPTM_01 added with the first library release, as the
     Agilent turbo pump teardown structure.
+    Y. Mandza, 2025-03-09: repository cleanup, declaration re-indented with spaces; no
+    member, type or default value changed.
     T. Paras, 2025-06-09: pre-commit formatting only.
     ysmandza, 2025-08-22: ProductVersion removed from the project files, this
     declaration unchanged.
-    Scirix Agent, 2026-12-01: header and per-member comments added, including the TORR
-    unit of both pressure setpoints and the E_PumpState values of eState; no member,
-    type or default value changed (audit finding #1463, task #739).
+    Scirix Agent, 2026-12-01: header and per-member comments added, with the TORR unit of
+    both pressure setpoints, the E_PumpState values of eState and the code that reads
+    each setpoint; no member, type or default value changed (audit finding #1463,
+    task #739).
 *)
 TYPE ST_AgilentPTM_01 EXTENDS ST_PTM :
 STRUCT
@@ -96,11 +100,19 @@ STRUCT
        STOPPED / STARTING / RUNNING / FAULT / STOPPING *)
     eState	:	E_PumpState;
 
-    (* Backing (foreline) pressure setpoint in TORR: the pump is permitted while the
-       backing gauge reads below it, and the pump FB raises the interlock once the gauge
-       stays at or above it (default 0.01 TORR = 10 mTorr, the ST_PTM default) *)
+    (* Backing (foreline) pressure setpoint in TORR - the EGU of the BP_SP PV, not mbar
+       or Pa. FB_PTM_Agilent clamps it to its i_rMaxBackingPressure and, while the backing
+       gauge (i_stGauge) reads at or above it, runs its 5 s tILK timer; when that timer
+       times out ILK_OK (ST_PTM.xExtRunOk) drops and the pump is no longer permitted to
+       run. F_TurboGateValve_Protection_ILK also keeps the turbo gate valve shut unless
+       the backing gauge reads below it.
+       Default 0.01 TORR = 10 mTorr, the ST_PTM default *)
     rBackingPressureSP : REAL := 0.01;
-    (* Inlet pressure setpoint in TORR, persisted by the pump FB's persistence action.
+    (* Inlet pressure setpoint in TORR - the EGU of the IP_SP PV, not mbar or Pa.
+       Persisted by ACT_Persistent in FB_PTM_Agilent through the VAR PERSISTENT copy in
+       FB_Pump. The turbo gate valve ILKs (F_TurboGateValve_ILK_1 and
+       F_TurboGateValve_Protection_ILK) only let the gate valve open while the inlet
+       gauge reads below it.
        This variant defaults it to 0.5 TORR; ST_PTM declares the same member with
        0.02 TORR = 20 mTorr *)
     rInletPressureSP : REAL := 0.5;
