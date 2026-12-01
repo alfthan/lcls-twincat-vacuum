@@ -13,8 +13,11 @@ VAR_INPUT
     PG	:	ST_VG := g_DummyVG; // Gauge Structure used to Interlock the ion gauges
 END_VAR
 VAR_OUTPUT
-    {attribute 'pytmc' := 'pv: '}
-    VG : ST_VG; // Vacuum Gauge Data Structure
+    {attribute 'pytmc' := '
+    pv: VG;
+    io: io;
+    '}
+    VG : ST_VG; // Vacuum Gauge Data Structure // EPICS PVs are its members below VG: (VG:PRESS, VG:PRESS_AI, VG:HV_DIS_DO, ...)
 
 
 
@@ -25,6 +28,11 @@ VAR
 
         (*IOs to be linked*)
     /// Controls and I/Os
+    // These are the raw hardware links only. ACT_IO copies them into
+    // VG.i_iPRESS_R / VG.q_xHV_DIS, whose ST_VG members carry the EPICS
+    // PVs (VG:PRESS_AI / VG:HV_DIS_DO). They deliberately have no pytmc
+    // pragma of their own: a second PV for the same signal would only
+    // duplicate those records on the IOC.
     i_iPRESS_R AT %I* :INT; // input Pressure // Link to analog Input
     q_xHV_DIS AT %Q* : BOOL; // Disable Gauge High Voltage when True // 'TcLinkTo' (EL2794) ^Output
 
