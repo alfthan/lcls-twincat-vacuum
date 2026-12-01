@@ -2,7 +2,17 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PTM_Pfeiffer" Id="{f61aaad0-85b4-4244-b8a7-58d7d76a340e}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function block does basic controls FOR the Pfeiffer Turbo pump connected to the TM700 and TC400 Controllers.
- Turns off pump in the event of errors/ warnings. Provides interlocking interface.*)
+ Turns off pump in the event of errors/ warnings. Provides interlocking interface.
+
+ HISTORY
+    2026-11-30 / Scirix Agent
+        The persistent tunables rBackingPressureSP / rInletPressureSP are now
+        written back only when a new value is detected against the
+        last-written cache and only once per tWriteback (T#10S), instead of on
+        every cycle in which they differ (audit finding #676, convention
+        conv_0955e202f5e6). Behaviour change: a setpoint reaches the persistent
+        store after tWriteback, not on the cycle it changes.
+*)
 FUNCTION_BLOCK FB_PTM_Pfeiffer EXTENDS FB_Pump
 VAR_INPUT
     i_xExtIlkOK : BOOL; // Connect to external interlock logic, TRUE if not used.
@@ -15,6 +25,16 @@ VAR_OUTPUT
 END_VAR
 VAR
     TOF_RESET: TON :=(PT:=T#1S);
+    (* A tunable differs from the last value written to the store: a write-back is due. *)
+    xWritebackPending : BOOL;
+    (* Throttle interval between two write-backs of the tunables to the persistent store. *)
+    tWriteback : TIME := T#10S;
+    (* Write-back throttle. *)
+    tonWriteback : TON;
+    (* Last value copied into the persistent backing-pressure tunable rBackingPressureSP. *)
+    rLastWrittenBackingPressureSP : REAL;
+    (* Last value copied into the persistent inlet-pressure tunable rInletPressureSP. *)
+    rLastWrittenInletPressureSP : REAL;
     (*IO*)
     i_xAtSpd AT%I*: BOOL; // Normaml operation when true
     i_xFaultNC AT%I*: BOOL; // Error
@@ -142,7 +162,12 @@ IF tFault.Q THEN fbLogger(sMsg:='Pump Lost Alarm OK bit', eSevr:=TcEventSeverity
     </Action>
     <Action Name="ACT_Persistent" Id="{9967635e-ae0e-4f1d-9564-d41976a2dfe2}">
       <Implementation>
-        <ST><![CDATA[(*On first PLC pass, load the persistent value into the structrue variable*)
+        <ST><![CDATA[(* Persistent tunables of the turbo pump, held in FB_Pump as VAR PERSISTENT:
+   rBackingPressureSP and rInletPressureSP. They are restored once on the first
+   PLC pass and written back change-detected and throttled, so that a ramped
+   setpoint does not rewrite the store on every cycle. *)
+
+(* On first PLC pass, load the persistent values into the structure variable. *)
 IF (SUPER^.bRestorePersistentData) THEN
     SUPER^.bRestorePersistentData	:= FALSE;
     IF (rBackingPressureSP <> 0) THEN
@@ -151,15 +176,36 @@ IF (SUPER^.bRestorePersistentData) THEN
     IF (rInletPressureSP <> 0) THEN
         iq_stPTM.rInletPressureSP := rInletPressureSP;
     END_IF;
+    (* Adopt the store contents as the last-written cache, so the restore itself
+       is not detected as a change and written straight back. *)
+    rLastWrittenBackingPressureSP := rBackingPressureSP;
+    rLastWrittenInletPressureSP := rInletPressureSP;
 END_IF
-(*Check if a new value has been written in the structure variable copy it to the persistent variable*)
-IF NOT (iq_stPTM.rBackingPressureSP = rBackingPressureSP) THEN
-    rBackingPressureSP:= iq_stPTM.rBackingPressureSP;
-END_IF;
 
-IF NOT (iq_stPTM.rInletPressureSP = rInletPressureSP) THEN
+(* Change detection: a tunable that differs from the last-written cache marks a
+   write-back pending. *)
+IF (iq_stPTM.rBackingPressureSP <> rLastWrittenBackingPressureSP) THEN
+    xWritebackPending := TRUE;
+END_IF
+
+IF (iq_stPTM.rInletPressureSP <> rLastWrittenInletPressureSP) THEN
+    xWritebackPending := TRUE;
+END_IF
+
+(* Throttled write-back: once tWriteback has elapsed with a change outstanding,
+   copy the live tunables into the persistent store and drop the request. *)
+IF tonWriteback.Q THEN
+    rBackingPressureSP := iq_stPTM.rBackingPressureSP;
     rInletPressureSP := iq_stPTM.rInletPressureSP;
-END_IF;]]></ST>
+    rLastWrittenBackingPressureSP := iq_stPTM.rBackingPressureSP;
+    rLastWrittenInletPressureSP := iq_stPTM.rInletPressureSP;
+    xWritebackPending := FALSE;
+END_IF
+
+(* Write-back throttle. Called last with the updated request, so that the scan
+   which commits a write also restarts the interval; the next write therefore
+   needs a full tWriteback again. *)
+tonWriteback(IN := xWritebackPending, PT := tWriteback);]]></ST>
       </Implementation>
     </Action>
     <Method Name="M_Run" Id="{2c4aa976-1aba-482a-991c-f510aadc9928}">
