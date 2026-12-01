@@ -1,12 +1,31 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PFEIFFER_TO_PTM" Id="{52e32b74-ae54-4ccd-ade3-e43f2f9c5233}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_PFEIFFER_TO_PTM
+    <Declaration><![CDATA[(*
+FB_PFEIFFER_TO_PTM
+Purpose: map the generic turbo pump structure (ST_PfeifferPTM) onto the Pfeiffer
+    serial control/status structures (ST_PfeifferControl, ST_PfeifferStatus).
+Usage: called once per scan next to FB_PFEIFFER_COM, with the pump's persistent
+    PTM instance and its serial control/status structures wired in.
+Objectives:
+- never forward an unchecked requested setpoint to the serial driver: the
+  requested power limit (param 708) is clamped into the vendor span (0-100 %)
+  before it reaches ST_PfeifferControl and a clamped request is reported on
+  i_xPowerSpClamped.
+History:
+- 2026-12-01: clamp the requested power limit and add POWER_SP_CLAMPED_RBV
+  (audit finding #1042).
+*)
+FUNCTION_BLOCK FB_PFEIFFER_TO_PTM
 VAR_IN_OUT
     {attribute 'pytmc' :=' pv:'}
     iq_stPTM: ST_PfeifferPTM;
     iq_stPfeiffer_ctrl: ST_PfeifferControl;
     iq_stPfeiffer_stat: ST_PfeifferStatus;
+END_VAR
+VAR
+    /// requested power limit after clamping into the parameter 708 span
+    uiPowerPctClamped : UINT;
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -16,7 +35,12 @@ to the generic turbo structures *)
 (* Controls *)
 iq_stPfeiffer_ctrl.xPumpingStation_010 := iq_stPTM.q_RunDO;
 iq_stPfeiffer_ctrl.xMotorPump_023 := 1; //Setting always true because parameter 10 alone can enable/disable the pump
-iq_stPfeiffer_ctrl.uiPowerPct_708 := iq_stPTM.q_uiPowerPct;
+(* Power consumption limit (param 708): reject/clamp before commanding the pump.
+   The requested percentage is never passed through unchecked - it is clamped into
+   the vendor span (0-100 %, GVL_PfeifferParameters) and a clamped request is flagged. *)
+uiPowerPctClamped := LIMIT(gcMinPowerPct708, iq_stPTM.q_uiPowerPct, gcMaxPowerPct708);
+iq_stPTM.i_xPowerSpClamped := (uiPowerPctClamped <> iq_stPTM.q_uiPowerPct);
+iq_stPfeiffer_ctrl.uiPowerPct_708 := uiPowerPctClamped;
 iq_stPfeiffer_ctrl.xErrorAck_009 := iq_stPTM.xResetSW;
 
 (* Readbacks *)

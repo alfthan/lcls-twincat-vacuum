@@ -3,6 +3,8 @@
   <GVL Name="GVL_PfeifferParameters" Id="{7ae349b1-f7bb-4dc5-88f6-6016367034c2}">
     <Declaration><![CDATA[VAR_GLOBAL CONSTANT
     gcMaxPfeifferPumps	:	INT := 20; //maximum size of the Pfeiffer turbo pump array for a single port
+    gcMinPowerPct708	:	UINT := 0; //lower end of the vendor span for parameter 708 (power consumption limit, %)
+    gcMaxPowerPct708	:	UINT := 100; //upper end of the vendor span for parameter 708 (power consumption limit, %)
 END_VAR]]></Declaration>
   </GVL>
 </TcPlcObject>

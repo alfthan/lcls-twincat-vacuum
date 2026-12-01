@@ -65,6 +65,14 @@ More?
     i_uiPowerPctRbk :   UINT;
 
     {attribute 'pytmc' := '
+    pv: POWER_SP_CLAMPED_RBV;
+    field: ZNAM OK;
+    field: ONAM CLAMPED;
+    io: i;
+    '}
+    i_xPowerSpClamped : BOOL; //TRUE while the requested power limit has been clamped into the parameter 708 span
+
+    {attribute 'pytmc' := '
     pv: SET_SPEED;
     io: io;
     field: EGU "Hz"

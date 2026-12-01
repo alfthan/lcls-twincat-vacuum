@@ -1,0 +1,47 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PFEIFFER_TO_PTM_Test" Id="{7c4c1f2a-3b41-4d0e-9a6b-5c8f0d2e7a13}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+FB_PFEIFFER_TO_PTM_Test
+Purpose: unit test for the Pfeiffer PTM mapping block.
+Usage: declared in PRG_Test; run by TcUnit.
+Objectives:
+- check that a requested power limit (param 708) inside the vendor span is passed through unchanged,
+- check that an out-of-range requested power limit is clamped to 100 % and flagged instead of being
+  written to the serial control structure.
+History:
+- 2026-12-01: created with the param 708 clamp fix (audit finding #1042).
+*)
+FUNCTION_BLOCK FB_PFEIFFER_TO_PTM_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    fbPfeifferToPtm : FB_PFEIFFER_TO_PTM;
+    stPfeifferPTM : ST_PfeifferPTM;
+    stPfeifferCtrl : ST_PfeifferControl;
+    stPfeifferStat : ST_PfeifferStatus;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[TEST('Pfeiffer_PowerSp_InRange');
+stPfeifferPTM.q_uiPowerPct := 60;
+fbPfeifferToPtm(iq_stPTM := stPfeifferPTM, iq_stPfeiffer_ctrl := stPfeifferCtrl, iq_stPfeiffer_stat := stPfeifferStat);
+AssertTrue(stPfeifferCtrl.uiPowerPct_708 = 60, 'Pfeiffer power SP in range was altered');
+AssertFalse(stPfeifferPTM.i_xPowerSpClamped, 'Pfeiffer power SP flagged as clamped although in range');
+TEST_FINISHED_NAMED('Pfeiffer_PowerSp_InRange');
+
+TEST('Pfeiffer_PowerSp_ClampAboveRange');
+stPfeifferPTM.q_uiPowerPct := 250;
+fbPfeifferToPtm(iq_stPTM := stPfeifferPTM, iq_stPfeiffer_ctrl := stPfeifferCtrl, iq_stPfeiffer_stat := stPfeifferStat);
+AssertTrue(stPfeifferCtrl.uiPowerPct_708 = 100, 'Pfeiffer power SP above range was not clamped to 100 %');
+AssertTrue(stPfeifferPTM.i_xPowerSpClamped, 'Pfeiffer power SP above range was not flagged');
+TEST_FINISHED_NAMED('Pfeiffer_PowerSp_ClampAboveRange');
+
+TEST('Pfeiffer_PowerSp_RecoversAfterClamp');
+stPfeifferPTM.q_uiPowerPct := 100;
+fbPfeifferToPtm(iq_stPTM := stPfeifferPTM, iq_stPfeiffer_ctrl := stPfeifferCtrl, iq_stPfeiffer_stat := stPfeifferStat);
+AssertTrue(stPfeifferCtrl.uiPowerPct_708 = 100, 'Pfeiffer power SP at the upper limit was not passed through');
+AssertFalse(stPfeifferPTM.i_xPowerSpClamped, 'Pfeiffer clamped flag did not clear when the request returned to range');
+TEST_FINISHED_NAMED('Pfeiffer_PowerSp_RecoversAfterClamp');
+]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
