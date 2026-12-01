@@ -3,6 +3,58 @@
   <DUT Name="ST_PfeifferControl" Id="{731036f1-36a4-4d41-854c-61674db7f8df}">
     <Declaration><![CDATA[TYPE ST_PfeifferControl :
 STRUCT
+(*
+    Pfeiffer turbo pump command interface (serial / RS-485).
+
+    Purpose:
+        Carries every value the PLC sends to a Pfeiffer turbo pump controller
+        (RC400 / EP6002 RS-485 gateway) in one structure, so
+        FB_PfeifferSerialDriver exposes one VAR_INPUT instead of a long
+        terminal list and FB_PTM_Pfeiffer fills it in one place
+        (st_Pfeiffer_CTRL). Most member names keep the Pfeiffer protocol
+        parameter number as a suffix (_010 = parameter 10, _707 = parameter
+        707, ...), so a value can be traced to the pump manual.
+
+    Usage:
+        Instantiate it as FB_PfeifferSerialDriver.i_stControl and drive it from
+        FB_PTM_Pfeiffer or directly from EPICS. Members that carry a pytmc
+        pragma become PVs: COMM_EN, ADDR, EXT_ILK_OK, SetPumpSpeed, RUN_DO,
+        GAS_MODE, ILK_OK, RUN_SW and ERR_RST. The structure only holds data:
+        FB_PfeifferSerialDriver decides when a value is actually written, by
+        comparing it with the matching field of ST_PfeifferStatus and writing
+        only what differs. Values are unitless protocol codes unless stated
+        otherwise; percent members carry the unit in their comment.
+
+    Objectives:
+        - One structure transports the whole pump command interface, so a
+          caller wires a single reference and no individual terminals.
+        - Commands that have a status counterpart in ST_PfeifferStatus
+          (GAS_MODE / GAS_MODE_RBV, Power / Power_RBV, ...) are written
+          on change only, instead of repeating the whole command set every
+          cycle.
+        - All EPICS-exposed members declare PV name and io direction in a
+          pytmc pragma, so the generated IOC is predictable.
+        - Interlock state enters as data (xIlk) so site-specific conditions
+          stay in the caller and the driver stays reusable.
+
+    History:
+        2025-03-09 / Yann Stephen Mandza <ysmandza@slac.stanford.edu>
+            Added with the merge of the vacuum serial drivers into the
+            L2SIVacuum library (carried over from the earlier serial driver
+            library, hence the note "equivalent to ilk bit for varian").
+        2025-07-30 / ysmandza
+            Serial library integration: repository cleanup and re-sync with
+            remote master, pinned to TC 3.1.4026.15.
+        2025-08-22 / ysmandza
+            Removed ProductVersion from the project files (no declaration
+            change).
+        2026-12-01 / Scirix Agent
+            Added this header (purpose, usage, objectives and history with an
+            author/date line) and documented the previously bare members
+            iGasMode_027 and xSetSpdMode_026. Documentation only: no member,
+            pragma, type or value changed (audit finding #1452, convention
+            conv_321640e095c0).
+*)
     /// enables communication
     {attribute 'pytmc' := '
     pv: COMM_EN;
@@ -34,6 +86,13 @@ STRUCT
     io: i;
     '}
     xMotorPump_023: BOOL;
+    /// Gas mode to command the pump (Pfeiffer parameter 027): unitless
+    /// enumeration sent as a 3-digit ASCII field, valid range 0..999, default 0
+    /// (on HiPace turbo pumps 0 = heavy-gas mode, 1 = light-gas mode; check the
+    /// pump manual before changing it - an unsupported value is rejected and
+    /// the driver raises q_xError). Written by FB_PfeifferSerialDriver
+    /// (step 5020) only when it differs from the GAS_MODE_RBV readback; EPICS
+    /// PV GAS_MODE, io.
     {attribute 'pytmc' := '
     pv: GAS_MODE;
     io: io;
@@ -61,6 +120,13 @@ STRUCT
     xErrorAck_009: BOOL;
     /// power consumption setting in % (normally 100%)
     uiPowerPct_708: UINT;
+    /// Rotation-speed setting mode (Pfeiffer parameter 026), sent as a
+    /// 3-digit ASCII field: TRUE -> '001', FALSE -> '000' (default FALSE).
+    /// TRUE puts the pump in rotation-speed setting mode, where it follows the
+    /// speed setpoint written to parameter 707 (iSetRotationSpeed_707, % of
+    /// nominal speed); FALSE leaves the pump in its default setting mode.
+    /// Written by FB_PfeifferSerialDriver (steps 110/120, before parameter
+    /// 707); driven from the SET_SPEED_MODE PV via ST_PfeifferPTM.q_bSetSpd.
     xSetSpdMode_026: BOOL;
 END_STRUCT
 END_TYPE
