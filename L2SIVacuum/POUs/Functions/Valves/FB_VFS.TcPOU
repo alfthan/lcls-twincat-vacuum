@@ -102,6 +102,17 @@ is Open.
 (* On first PLC pass, put valve into vented state, which implies a closed valve *)
 IF xFirstPass THEN
     fbFF.i_DevName := i_sDevName;
+    (* Safe state: drop any retained command and drive the shutter outputs to the
+       de-energized closed/vented state so a coil left asserted before the restart
+       cannot persist.  The close coils are released by the normal close sequence
+       below once the closed limit switch (i_xClsLS) reports the shutter closed. *)
+    xOpen  := FALSE;
+    xClose := FALSE;
+    q_xOPN_DO  := FALSE;
+    q_xClose_A := TRUE;
+    q_xClose_B := TRUE;
+    q_xClose_C := TRUE;
+    q_xTrigger := FALSE; (*re-mirrored from i_xTrigger by IO() later in this scan*)
     xFirstPass := FALSE;
 END_IF
 
