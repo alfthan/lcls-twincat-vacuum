@@ -169,6 +169,10 @@ iq_stValve.i_xClsLS:=	i_xClsLS;
 iq_stValve.xOverrideMode := i_xOverrideMode;
 iq_stValve.xCLS_OK := i_CLS_OK;
 iq_stValve.xOPN_OK := i_OPN_OK;
+(* EXT_ILK_OK (xEXT_OK) readback: the two EPS permits of this dual acting valve are
+   reported individually on OPN_OK and CLS_OK, so the combined external interlock
+   status published on EXT_ILK_OK is OK only when both permits are OK. *)
+iq_stValve.xEXT_OK := i_OPN_OK AND i_CLS_OK;
 (*outputs*)
 q_xOPN_DO:= iq_stValve.q_xOPN_DO;
 q_xCLS_DO:= iq_stValve.q_xCLS_DO;]]></ST>
@@ -176,7 +180,12 @@ q_xCLS_DO:= iq_stValve.q_xCLS_DO;]]></ST>
     </Action>
     <Action Name="ACT_Logger" Id="{a5a570ae-3b72-42d7-8590-52686a707754}">
       <Implementation>
-        <ST><![CDATA[
+        <ST><![CDATA[(* Logging gate: the LOGGER PV (iq_stValve.xLog, default TRUE) is the operator's
+   enable/disable control for this valve's diagnostics. While it is FALSE nothing is
+   sent to fbLogger, so a chatty valve can be quieted and its repeated state/timeout
+   messages stop driving the FB_LogMessage circuit breaker. The edge triggers and
+   ePrevState are inside the gate, so re-enabling the LOGGER logs the current state once. *)
+IF iq_stValve.xLog THEN
 //STATE Logger
 
 IF ePrevState <> iq_stValve.eState THEN
@@ -209,6 +218,7 @@ IF tAction.Q THEN fbLogger(sMsg:='Valve commanded closed', eSevr:=TcEventSeverit
 // Log override mode enabled
 tOverrideActivated(CLK:= (tonOvrd.Q AND i_xOverrideMode));
 IF tOverrideActivated.Q THEN fbLogger(sMsg:='Valve override mode activated', eSevr:=TcEventSeverity.Warning); END_IF
+END_IF
 ]]></ST>
       </Implementation>
     </Action>
