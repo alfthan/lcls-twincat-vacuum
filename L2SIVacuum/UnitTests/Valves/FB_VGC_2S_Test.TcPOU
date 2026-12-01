@@ -1,0 +1,113 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_VGC_2S_Test" Id="{105b4aee-5888-4977-b86b-295caa0b2a80}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test suite for FB_VGC_2S (isolation gate valve with two vacuum setpoints).
+
+Purpose: exercise the interlock logic that decides whether the gate valve may be driven open,
+with emphasis on the EPS interlock (i_xEPS_OK, published as PV EPS_OK). i_xEPS_OK is an external
+safety permissive wired by the caller: FALSE means EPS_NOT_OK, and the valve must then be held shut
+and must not be commanded open - not even by the vacuum override.
+
+Usage: instantiated once in PRG_Test (L2SIVacuum/UnitTests/PRG_Test.TcPOU) and executed by TcUnit.
+
+Objectives:
+1. The block starts up with the valve commanded closed.
+2. EPS_NOT_OK removes the open permission and drops the open request.
+3. With EPS_OK and every other permissive satisfied, the valve may open.
+
+History:
+2026-12-01: created. Covers the EPS open permissive that audit finding #1256 found missing from
+            FB_VGC_2S (i_xEPS_OK was exported as PV EPS_OK but never read by the implementation).
+*)
+FUNCTION_BLOCK FB_VGC_2S_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    VGC_2S : FB_VGC_2S; // device under test
+    stUSG : ST_VG; // upstream gauge
+    stDSG : ST_VG; // downstream gauge
+    fbFFHWO : FB_HardwareFFOutput; // fast fault output required by the device block
+    fbArbiter : FB_Arbiter; // PMPS arbiter required by the device block
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_INIT();
+M_EPS_Interlock();]]></ST>
+    </Implementation>
+    <Method Name="M_EPS_Interlock" Id="{beea23af-bf16-43a6-91cd-719f1a3623f9}">
+      <Declaration><![CDATA[METHOD M_EPS_Interlock
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// EPS_NOT_OK must remove the open permission and drop the open request.
+// The differential pressure interlock is bypassed (i_xDis_DPIlk := TRUE) so that EPS is the only
+// interlock that can be responsible for the result.
+TEST('VGC_2S_EPS_Not_OK_Blocks_Open');
+This^.VGC_2S.M_Set_OPN_SW(TRUE);
+This^.VGC_2S(i_stUSG := This^.stUSG,
+             i_stDSG := This^.stDSG,
+             i_xDis_DPIlk := TRUE,
+             i_xPMPS_OK := TRUE,
+             i_xEPS_OK := FALSE,
+             i_xExt_OK := TRUE,
+             io_fbFFHWO := This^.fbFFHWO,
+             fbArbiter := This^.fbArbiter,
+             iq_stValve => );
+AssertFalse(This^.VGC_2S.iq_stValve.xOPN_OK, 'VGC_2S open permission granted while EPS_NOT_OK');
+AssertFalse(This^.VGC_2S.iq_stValve.q_xOPN_DO, 'VGC_2S driven open while EPS_NOT_OK');
+AssertFalse(This^.VGC_2S.iq_stValve.pv_xOPN_SW, 'VGC_2S open request not reset while EPS_NOT_OK');
+TEST_FINISHED_NAMED('VGC_2S_EPS_Not_OK_Blocks_Open');
+
+// With EPS_OK and every other permissive satisfied the valve may open.
+TEST('VGC_2S_EPS_OK_Allows_Open');
+This^.VGC_2S.M_Set_OPN_SW(TRUE);
+This^.VGC_2S(i_stUSG := This^.stUSG,
+             i_stDSG := This^.stDSG,
+             i_xDis_DPIlk := TRUE,
+             i_xPMPS_OK := TRUE,
+             i_xEPS_OK := TRUE,
+             i_xExt_OK := TRUE,
+             io_fbFFHWO := This^.fbFFHWO,
+             fbArbiter := This^.fbArbiter,
+             iq_stValve => );
+AssertTrue(This^.VGC_2S.iq_stValve.xOPN_OK, 'VGC_2S open permission missing while EPS_OK');
+AssertTrue(This^.VGC_2S.iq_stValve.q_xOPN_DO, 'VGC_2S not driven open while EPS_OK');
+TEST_FINISHED_NAMED('VGC_2S_EPS_OK_Allows_Open');
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_INIT" Id="{704e5d2e-f5f0-4752-89d9-f122b6fc73e6}">
+      <Declaration><![CDATA[METHOD M_INIT
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Both gauges at high vacuum and every permissive given, but no open command: the block must not
+// drive the valve open on its own.  The open switch is forced low first so that the check is
+// independent of the command left behind by the interlock tests of the previous PLC cycle.
+TEST('VGC_2S_Startup');
+This^.stUSG.rPRESS := 1E-9;
+This^.stUSG.xPRESS_OK := TRUE;
+This^.stDSG.rPRESS := 1E-9;
+This^.stDSG.xPRESS_OK := TRUE;
+This^.VGC_2S.M_Set_OPN_SW(FALSE);
+This^.VGC_2S(i_stUSG := This^.stUSG,
+             i_stDSG := This^.stDSG,
+             i_xDis_DPIlk := FALSE,
+             i_xPMPS_OK := TRUE,
+             i_xEPS_OK := TRUE,
+             i_xExt_OK := TRUE,
+             io_fbFFHWO := This^.fbFFHWO,
+             fbArbiter := This^.fbArbiter,
+             iq_stValve => );
+AssertFalse(This^.VGC_2S.iq_stValve.pv_xOPN_SW, 'VGC_2S pv_xOPN_SW is set at startup');
+AssertFalse(This^.VGC_2S.iq_stValve.q_xOPN_DO, 'VGC_2S q_xOPN_DO is set at startup');
+TEST_FINISHED_NAMED('VGC_2S_Startup');
+]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
