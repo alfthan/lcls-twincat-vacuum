@@ -111,12 +111,6 @@ END_IF
 tonOvrd(IN:=q_xOverrideOpen, PT:=tOvrd);
 tonDelOK(IN:=xOPN_OK, PT:=tDelOK);
 rtOK(CLK:=tonDelOK.Q);
-IF rtOK.Q AND q_xOverrideOpen THEN
-    q_xOverrideOpen :=FALSE;
-    //if (i_xOpnLS) AND (i_xOverrideMode) THEN i_xOPN_SW := TRUE; END_IF //for seamless transition
-    //Log
-    fbLogger(sMsg:='Override expired', eSevr:=TcEventSeverity.Warning);
-END_IF
 (*OPN OK evaluation bit *)
 xOPN_OK := (i_xVAC_FAULT_OK) AND (NOT i_xTrigger OR (q_xVetoValveClosed AND NOT q_xVetoValveOpenDO));
 
@@ -131,6 +125,27 @@ END_IF
 
 (*Soft IO Mapping*)
 IO();
+
+(*Override expiry*)
+(*NOTE: This must run after the LAST IO() call. IO() re-drives q_xOverrideOpen from
+  iq_stValve.pv_xOvrdOpn (the EPICS FORCE_OPN request), so clearing only the output
+  before the final IO() is overwritten again in the same scan and the override could
+  never drop. Clear the EPICS request bit as well, so the override is not re-asserted
+  from a stale command on the next scan.*)
+IF rtOK.Q AND iq_stValve.pv_xOvrdOpn THEN
+    iq_stValve.pv_xOvrdOpn := FALSE; //clear the requested override (EPICS FORCE_OPN, io:io)
+    q_xOverrideOpen := FALSE;        //drop the override output in this scan
+    //if (i_xOpnLS) AND (i_xOverrideMode) THEN i_xOPN_SW := TRUE; END_IF //for seamless transition
+    //Log
+    fbLogger(sMsg:='Override expired', eSevr:=TcEventSeverity.Warning);
+END_IF
+
+(*Self-clear the one-scan open/close commands*)
+(*NOTE: Also after the LAST IO() call. IO() drives q_xOPN_SW/q_xCLS_SW from the struct,
+  so resetting the struct inside IO() let the following IO() call drive the outputs
+  back to FALSE and the command pulse never reached the fast (VFS) task.*)
+IF (iq_stValve.i_xOpnLS) THEN iq_stValve.pv_xOPN_SW := FALSE; END_IF
+IF (iq_stValve.i_xClsLS) THEN iq_stValve.xCLS_SW := FALSE; END_IF
 
 (*Logger*)
 ACT_Logger();]]></ST>
@@ -200,10 +215,6 @@ iq_stValve.xOPN_OK := xOPN_OK;
 (*VETO Devices*)
 q_xVetoValveOpenDO := Veto_Valve.q_xOPN_DO;
 q_xVetoValveClosed := Veto_Valve.i_xClsLS;
-
-//reset the commands
-IF ( iq_stValve.i_xOpnLS) THEN iq_stValve.pv_xOPN_SW := FALSE; END_IF
-IF ( iq_stValve.i_xClsLS) THEN iq_stValve.xCLS_SW := FALSE; END_IF
 
 //Veto device name
 iq_stValve.sVetoDeviceName := Veto_Valve.sDevName;
