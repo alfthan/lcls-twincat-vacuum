@@ -166,6 +166,21 @@
 							<Comment><![CDATA[fb_MKS500: FB_MKS500;]]></Comment>
 							<Type>INT</Type>
 						</Var>
+						<Var>
+							<Name>PRG_Test.fb_GHC_Test.fb_MKS355.q_xHV_DIS</Name>
+							<Comment><![CDATA[ Enable High Voltage when True // 'TcLinkTo' (EP2624) ^Output]]></Comment>
+							<Type>BOOL</Type>
+						</Var>
+						<Var>
+							<Name>PRG_Test.fb_GHC_Test.i_iPRESS_R</Name>
+							<Comment><![CDATA[ analog pressure injection into fb_MKS355.i_iPRESS_R]]></Comment>
+							<Type>INT</Type>
+						</Var>
+						<Var>
+							<Name>PRG_Test.fb_GHC_Test.i_xHV_ON</Name>
+							<Comment><![CDATA[ HV-on feedback injection into fb_MKS355.i_xHV_ON]]></Comment>
+							<Type>BOOL</Type>
+						</Var>
 					</Vars>
 					<Vars VarGrpType="1">
 						<Name>PlcTask Inputs</Name>
