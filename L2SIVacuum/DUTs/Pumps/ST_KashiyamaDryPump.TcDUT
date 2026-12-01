@@ -12,21 +12,21 @@ STRUCT
     field: ONAM TRUE;
     io: i
     '}
-    q_xResetDo	: 	BOOL;
+    q_xResetDo	: 	BOOL; //Output: reset command to the pump (TRUE = assert reset, asserted only while the pump is not running)
     {attribute 'pytmc' := '
     pv: LSPD_DO;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-    q_xLspdDo	: 	BOOL;
+    q_xLspdDo	: 	BOOL; //Output: low-speed operation command to the pump (TRUE = run at low speed)
     {attribute 'pytmc' := '
     pv: REM_DO;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-    q_xRemoteDo	: 	BOOL;
+    q_xRemoteDo	: 	BOOL; //Output: remote-control enable command to the pump (TRUE = pump accepts remote commands)
 
 (* Input *)
 {attribute 'pytmc' := '
@@ -35,7 +35,7 @@ STRUCT
     field: ONAM TRUE;
     io: i
     '}
-    i_xRemote	:	BOOL;
+    i_xRemote	:	BOOL; //Input: pump remote-mode status (TRUE = pump is under remote control)
 
     {attribute 'pytmc' := '
     pv: ALARM_OK;
@@ -43,25 +43,25 @@ STRUCT
     field: ONAM TRUE;
     io: i
     '}
-    i_xAlarmOK	:	BOOL;
+    i_xAlarmOK	:	BOOL; //Input: pump alarm contact, fail-safe normally closed (TRUE = no alarm)
     {attribute 'pytmc' := '
     pv: WARN_OK;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-    i_xWarningOK	:	BOOL;
+    i_xWarningOK	:	BOOL; //Input: pump warning contact, fail-safe normally closed (TRUE = no warning)
     {attribute 'pytmc' := '
     pv: RUN_DI;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-    i_xIsRun		:	BOOL;
+    i_xIsRun		:	BOOL; //Input: pump running status (TRUE = pump is running)
 
 (* Logic status *)
 
-    xLspd_IlkENA:   BOOL;
+    xLspd_IlkENA:   BOOL; //Logic status: TRUE when the low-speed interlock is satisfied, permitting xLspdSW to drive q_xLspdDo
 
 (* EPICS *)
     //xRunSW		:	BOOL; in Rough PUMP
@@ -71,24 +71,24 @@ STRUCT
     field: ONAM TRUE;
     io: io
     '}
-    xResetSW	:	BOOL; //For resetting faults
+    xResetSW	:	BOOL; //EPICS/software reset request switch, clears latched pump faults
     {attribute 'pytmc' := '
     pv: LSPD_SW;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: io
     '}
-    xLspdSW     :   BOOL;
+    xLspdSW     :   BOOL; //EPICS/software low-speed request switch (TRUE = request low speed; applied only while xLspd_IlkENA)
     {attribute 'pytmc' := '
     pv: REMOTE_SW;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: io
     '}
-    xRemoteSW     :   BOOL;
-    LowSP  :   REAL := 0.02; //Torr
-    HighSP :   REAL; //Torr
-    RdyTmr : REAL;
+    xRemoteSW     :   BOOL; //EPICS/software remote-mode request switch (TRUE = request remote control of the pump)
+    LowSP  :   REAL := 0.02; //Low (base) pressure threshold used to detect high vacuum, Torr; default 0.02 Torr = 20 mTorr
+    HighSP :   REAL; //High pressure threshold below which the inlet valve may open, Torr (600 Torr for the main pump)
+    RdyTmr : REAL; //Pump ready countdown, seconds; counts down from 20 s while the pump runs, 0.0 s = at speed and ready
 END_STRUCT
 END_TYPE
 ]]></Declaration>
