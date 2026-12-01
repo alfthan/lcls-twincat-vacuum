@@ -4,10 +4,50 @@
     <Declaration><![CDATA[TYPE ST_RoughPump :
 STRUCT
 
-(* Generic roughing pump controls
+(*
+    Generic roughing pump (scroll / dry / backing) control archetype.
 
-NOTE: This is an archetype, use an extension of this structure for a specific pump (or make one).
+    Purpose:
+        Carries the complete command, status and state data of one roughing
+        pump in a single structure, so the device function block that owns the
+        pump's I/O, protection and run logic exposes one VAR_IN_OUT interface
+        instead of a sprawl of individual terminals. The structure itself drives
+        nothing: it is data that FB_ScrollPump and its siblings fill in and read.
 
+    Usage:
+        Extend this archetype for a specific pump and add only the
+        device-specific members - see ST_EbaraDryPump, ST_EbaraEVA and
+        ST_KashiyamaDryPump. Instantiate it as an interface member
+        (FB_ScrollPump: iq_stPFO : ST_RoughPump) and pass it by value to the
+        interlock functions (F_RoughPumpInlet_ILK, F_TurboExtILKLogic, ...).
+        Members that carry a pytmc pragma become EPICS PVs: <device>:RUN_SW,
+        :RUN_DO, :ILK_OK, :AT_SPD, :WARN, :ERROR and :STATE.
+
+    Objectives:
+        - One structure transports the whole pump interface, so a caller wires a
+          single reference and a variant adds only its own members.
+        - Interlock state is exposed as data (xIlkOK / xExtIlk) so site-specific
+          conditions live in F_<Device>_ILK functions and the device FB stays
+          reusable.
+        - eState is the single source of truth for "is this pump running"; it
+          backs both the EPICS STATE PV and the inlet/turbo interlock decisions.
+        - Every EPICS-exposed member declares its PV, io direction and state
+          names in a pytmc pragma, so the generated IOC is predictable.
+
+    History:
+        2018-10-12 / Maggie <mghaly@slac.stanford.edu>
+            Created with the first release of L2SIVacuum.
+        2020-02-14 / ghalym
+            Added the pytmc MBBI field pragmas (ZNAM/ONAM and the STATE
+            ZRST..FRST names) that expose the state enum in EPICS.
+        2020-06-16 / ghalym
+            Folded the state/readback pragma updates in with issues #34.
+        2026-12-01 / Scirix Agent
+            Completed the header (purpose, usage, objectives and history with an
+            author/date line) and documented the previously bare members
+            q_xRunDo and eState, including the E_PumpState values that the STATE
+            PV encodes. Documentation only: no member, pragma or value changed
+            (audit finding #1464, convention conv_321640e095c0).
 *)
 
 //Controls
@@ -24,7 +64,7 @@ pv_xRunSW	:	BOOL; //epics/ software control switch
     field: ONAM TRUE;
     io: i
     '}
-q_xRunDo 	:   BOOL;
+q_xRunDo 	:   BOOL; //Run command as applied after the interlock: the RUN_DO PV (read-only), TRUE only while xIlkOK AND the run request holds
 
 //Status and Readback
 {attribute 'pytmc' := '
@@ -70,7 +110,7 @@ iErr	:	BOOL; //Error state/code
     io: i;
     '}
 
-    eState	:	E_PumpState;
+    eState	:	E_PumpState; //Current pump state (EPICS STATE PV enum): pumpSTOPPED=0 ZRST, pumpSTARTING=1 ONST, pumpRUNNING=2 TWST, pumpFAULT=3 THST, pumpSTOPPING=4 FRST; pumpRUNNING is the value the inlet and turbo interlock functions test
 
 END_STRUCT
 END_TYPE
