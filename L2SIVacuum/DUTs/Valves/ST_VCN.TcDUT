@@ -11,13 +11,15 @@ STRUCT
     field: ONAM OPEN;
     io: io ;
     '}
-    xOPN_SW	: BOOL;
+    xOPN_SW	: BOOL; // Open/close command (FALSE = CLOSE, TRUE = OPEN); EPICS PV OPN_SW
+    // Not evaluated by FB_VCN or FB_MKS248: they select a mode through eValveControl
     {attribute 'pytmc' := '
     pv: POS_RDBK;
     io: i;
     '}
     // Inputs
-    i_iPosition	:	REAL; //Position readback (if it exists)
+    i_iPosition	:	REAL; // Position readback input in raw ADC counts (0..32767 counts = 0..10 V, 3.0518E-4 V per count), no scaling applied
+    // FB_VCN copies the commanded position into it, so POS_RDBK echoes the command rather than measuring the valve
 
     // Outputs
     {attribute 'pytmc' := '
@@ -68,7 +70,8 @@ STRUCT
     '}
     eValveControl	:	E_VCN := CloseValve; // Valve control state
 
-    ftIlk	:	F_TRIG;
+    ftIlk	:	F_TRIG; // Falling-edge trigger on the interlock condition (Q is TRUE for one cycle when it drops)
+    // Not clocked by FB_VCN or FB_MKS248 today: reserved for interlock-loss detection
 
 END_STRUCT
 END_TYPE
