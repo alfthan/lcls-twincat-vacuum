@@ -3,9 +3,38 @@
   <DUT Name="ST_EbaraPTM" Id="{00dd7679-7d3a-464d-8613-c714e423a1cf}">
     <Declaration><![CDATA[TYPE ST_EbaraPTM EXTENDS ST_PTM :
 STRUCT
-(* Extension of the PTM archetype for Ebara turbo controllers
-Applicable to:
-ETC series
+(* ST_EbaraPTM - EPICS-facing interface for an Ebara ETC-series turbo pump controller.
+
+Purpose:
+    Extends the ST_PTM supervisory archetype with the commands, status readbacks and
+    speed/analog monitors that are specific to an Ebara ETC-series turbo controller, so
+    that a single function block owns the complete device interface.
+
+Usage:
+    Instantiate as the VAR_OUTPUT / VAR_IN_OUT interface of an Ebara PTM function block
+    (FB_PTM_Ebara_010M, FB_PTM_Ebara_011M, FB_PTM_Ebara). The owning FB writes every
+    q_* / iq_* command and every i_* readback each cycle; the inherited ST_PTM members
+    (xRunSW, xResetSW, q_RunDO, xExtRunOk, i_xAccel, i_xAtSpd, i_diCurSpd, i_xFault,
+    i_xWarn, i_xALARM, eState, setpoints, xLog) keep their ST_PTM meaning. Members that
+    carry a pytmc pragma are published to EPICS at the named PV, so renaming a member
+    is an IOC-visible change.
+    Applicable to: Ebara ETC-series turbo controllers (ETC010M, ETC011M).
+
+Objectives:
+    - One interface struct per device: all Ebara-specific I/O lives here and nothing is
+      wired around the owning FB.
+    - Descriptive, stable PV names; 'io: i' marks readbacks/soft-IO, 'io: io' marks
+      writable commands.
+    - Level (not pulse) semantics on the q_* command outputs, so the FB can drop them on
+      fault or on loss of interlock without depending on operator timing.
+
+History:
+    2018-10-12  Maggie Ghaly (mghaly@slac.stanford.edu)  Created with the first L2SI
+                vacuum release.
+    2020-06-16  ghalym  Ebara PTM analog-signal and pragma fixes (PR #34).
+    2026-12-01  taio-generic-0 (automated)  Expanded this header to purpose/usage/
+                objectives/history and documented every member, including q_xStop
+                (audit finding #1460). No functional change.
 *)
 //Controls
     {attribute 'pytmc' := '
@@ -14,48 +43,57 @@ ETC series
     field: ONAM TRUE;
     io: i;
     '}
-q_xStart   : BOOL; //Outputs - FB decides if these are actually set
+q_xStart   : BOOL; //Start discrete output to the controller. Level, not a pulse: TRUE = START input energised.
+    //Driven by the owning FB from the run state (q_RunDO); a fault or interlock loss de-asserts it.
     {attribute 'pytmc' := '
     pv: STOP;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i;
     '}
-q_xStop    : BOOL;
+q_xStop    : BOOL; //Stop discrete output to the controller. Level, not a momentary pulse: TRUE = STOP input
+    //energised, FALSE = de-energised so the pump decelerates with the brake and stops. The owning FB sets it
+    //each cycle from the run state (FB_PTM_Ebara_010M/_011M drive q_xStart and q_xStop together from q_RunDO),
+    //so a fault or interlock loss drops it without waiting for an operator command.
     {attribute 'pytmc' := '
     pv: RESET;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i;
     '}
-q_xReset   : BOOL; // xReset is momentary reset switch - resets protection functions
+q_xReset   : BOOL; //Reset output to the controller. Momentary, not latched: the owning FB holds it TRUE for a
+    //fixed pulse (0.5-1 s) after a reset request and then drops it. Resets the controller protection function.
     {attribute 'pytmc' := '
     pv: PROT;
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i;
     '}
-q_xProtection : BOOL; //NC. If opened, pump will decelerate/not start
+q_xProtection : BOOL; //Protection enable to the controller (normally closed). TRUE = protection closed/normal;
+    //FALSE = protection opened, pump will not start or will decelerate.
     {attribute 'pytmc' := '
     pv: SETSPEED
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: io
     '}
-iq_xSpeedSet    : BOOL; //Request to set speed
+iq_xSpeedSet    : BOOL; //Request to apply q_iSpeedSet: TRUE is pulsed out to the controller SETSPEED input by the
+    //owning FB and then cleared by it, so callers must not hold or re-latch it.
     {attribute 'pytmc' := '
     pv: SPEED_REQ
     io: io
     field: EGU "Hz"
     '}
-q_iSpeedSet   : DINT; //Requested speed (min. 100Hz)
+q_iSpeedSet   : DINT; //Requested speed setpoint written to the controller; Hz (min. 100 Hz, clamped to the FB's
+    //parametrised min/max before it is sent).
     {attribute 'pytmc' := '
     pv: OVRD_ON
     field: ZNAM OFF;
     field: ONAM ON;
     io: io
     '}
-i_xOverride   : BOOL; //Override mode - ignores interlocks
+i_xOverride   : BOOL; //Operator override request. TRUE = ignore interlocks and start/stop on the momentary
+    //commands; cleared automatically or by the operator, never an interlock bypass in hardware.
 
 //Readbacks - also has Accel/At speed/Decel/Fault/Cur Speed (min 100RPM)
     {attribute 'pytmc' := '
@@ -64,21 +102,22 @@ i_xOverride   : BOOL; //Override mode - ignores interlocks
     field: ONAM ROTATING;
     io: i
     '}
-i_xRotate : BOOL; //If open, pump is rotating
+i_xRotate : BOOL; //Rotating status from the controller. TRUE = pump rotating.
     {attribute 'pytmc' := '
     pv: DECEL
     field: ZNAM FALSE;
     field: ONAM DECELERATING;
     io: i
     '}
-i_xDecel  : BOOL; //If closed, brake engaged (pump decelerating)
+i_xDecel  : BOOL; //Deceleration status from the controller. TRUE = brake engaged / pump decelerating.
     {attribute 'pytmc' := '
     pv: FAULT_OK
     field: ZNAM FALSE;
     field: ONAM TRUE;
     io: i
     '}
-i_xNCFault  : BOOL; //Normally closed fault wiring. If false, there is a fault, or cable is unplugged.
+i_xNCFault  : BOOL; //Normally-closed fault readback. TRUE = fault circuit healthy; FALSE = fault, or the cable is
+    //unplugged. The owning FB inverts this into the inherited i_xFault.
 
 
 
