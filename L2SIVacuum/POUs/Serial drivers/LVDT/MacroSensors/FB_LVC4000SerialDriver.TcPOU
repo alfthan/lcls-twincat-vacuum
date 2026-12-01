@@ -2,9 +2,23 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_LVC4000SerialDriver" Id="{ae4b86c1-3ea8-4881-a7dc-2dd9995b4e63}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_LVC4000SerialDriver
+(*
+Drives the serial transactions that read an LVC 4000 LVDT signal conditioner.
+
+A communication fault is latched in q_xError (step 9000) and is cleared only by
+a rising edge on i_xAcknowledge, which acknowledges the fault here and in the
+transaction it owns.  Dropping i_xExecute does not clear the fault, and a rising
+edge on i_xExecute is refused while q_xError is latched.
+
+History:
+2026-12-01 (agent, TASK-737): added i_xAcknowledge and the execute interlock on
+the latched q_xError; the execute rising edge no longer clears a fault.
+*)
 VAR_INPUT
-    /// rising edge execute
+    /// rising edge execute: starts a transaction, refused while q_xError is latched
     i_xExecute: BOOL;
+    /// rising edge acknowledge: the only path that clears a latched q_xError
+    i_xAcknowledge: BOOL;
     /// Maximum wait time for reply
     i_tTimeOut: TIME := TIME#1s0ms;
 END_VAR
@@ -25,7 +39,10 @@ VAR_IN_OUT
 END_VAR
 VAR
     rtExecute: R_TRIG;
+    rtAcknowledge: R_TRIG;
     iStep: INT;
+    xBusy: BOOL; // TRUE while a transaction is in progress (not idle, not latched)
+    xAckTrans: BOOL; // one-cycle acknowledge pulse for the transaction
     sCmd	:	STRING;
     sSendData : STRING;
     fbTrans: FB_LVC4000Transaction;
@@ -35,11 +52,25 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This function block performs serial transactions with an LVC 4000 LVDT Signal Conditioner *)
 
+(* A communication fault is latched in step 9000 and is cleared only by a rising
+   edge on i_xAcknowledge.  Dropping i_xExecute does not clear it, and a rising
+   edge on i_xExecute is refused while q_xError is latched, so a new transaction
+   can only start from an acknowledged (known-safe) state. *)
+xBusy := (iStep <> 0) AND (iStep <> 9000);
+
+(* acknowledge of the latched fault - the only clear path *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q AND NOT xBusy AND q_xError THEN
+    q_xError := FALSE;
+    q_sResult := '';
+    iStep := 0;
+    xAckTrans := TRUE; (* acknowledge the fault latched in the transaction too *)
+END_IF
+
 (* rising edge trigger *)
 rtExecute(CLK:= i_xExecute);
-IF rtExecute.Q  THEN
+IF rtExecute.Q AND NOT q_xError THEN
     q_xDone	:= FALSE;
-    q_xError := FALSE;
     q_sResult:= '';
     a_ClearTrans();  (* to provide rising edge for execute *)
     iStep := 10;
@@ -71,19 +102,21 @@ CASE iStep OF
             iStep := 0;
         END_IF
 
-    9000:
+    9000: (* fault: latched until i_xAcknowledge *)
         q_xError := TRUE;
 
 END_CASE
 
 //call transaction
 fbTrans(
+    i_xAcknowledge:= xAckTrans, (* one-cycle acknowledge pulse *)
     i_iAddress:= iq_stLVC4000.iAddr,
     i_tTimeOut:= i_tTimeOut,
     i_sCmd:=sCmd,
     i_sParam:=sSendData,
     iq_stSerialRXBuffer:= iq_stSerialRXBuffer,
     iq_stSerialTXBuffer:= iq_stSerialTXBuffer );
+xAckTrans := FALSE;
 
 iq_stLVC4000.xTimeout := fbtrans.q_xTimeout;
 q_sLastSentString := fbtrans.q_sLastSentString;

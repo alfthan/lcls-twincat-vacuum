@@ -2,9 +2,24 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PfeifferTransaction" Id="{c8e24379-37d7-4891-a7fb-678229f3d3cc}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PfeifferTransaction
+(*
+Performs one serial transaction with a Pfeiffer RC400 pump controller.
+
+A communication fault is latched in q_xError (step 9000) and is cleared only by
+a rising edge on i_xAcknowledge, which is accepted only while no transaction is
+in progress.  Dropping i_xExecute does not clear the fault, and a rising edge on
+i_xExecute is refused while q_xError is latched, so a new transaction cannot
+start until the fault has been acknowledged from a known-safe state.
+
+History:
+2026-12-01 (agent, TASK-737): added i_xAcknowledge and the execute interlock on
+the latched q_xError; the execute rising edge no longer clears a fault.
+*)
 VAR_INPUT
-    /// rising edge execute
+    /// rising edge execute: starts a transaction, refused while q_xError is latched
     i_xExecute: BOOL;
+    /// rising edge acknowledge: the only path that clears a latched q_xError
+    i_xAcknowledge: BOOL;
     /// RS-485 Address of Pump
     i_iAddress: INT;
     /// False is data request, True is control command
@@ -35,7 +50,9 @@ VAR_IN_OUT
 END_VAR
 VAR
     rtExecute: R_TRIG;
+    rtAcknowledge: R_TRIG;
     iStep: INT;
+    xBusy: BOOL; // TRUE while a transaction is in progress (not idle, not latched)
     fbClearComBuffer: ClearComBuffer;
     sSendString: STRING;
     fbFormatString: FB_FormatString;
@@ -54,12 +71,26 @@ END_VAR
     <Implementation>
       <ST><![CDATA[(* This function block performs serial transactions with a Pfeiffer RC400 Pump controller *)
 
+(* A transaction fault is latched in step 9000 and is cleared only by a rising
+   edge on i_xAcknowledge.  Dropping i_xExecute does not clear it, and a rising
+   edge on i_xExecute is refused while q_xError is latched, so a new transaction
+   can only start from an acknowledged (known-safe) state. *)
+xBusy := (iStep <> 0) AND (iStep <> 9000);
+
+(* acknowledge of the latched fault - the only clear path *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q AND NOT xBusy AND q_xError THEN
+    q_xError := FALSE;
+    q_xTimeout := FALSE;
+    q_sResult := '';
+    iStep := 0;
+END_IF
+
 (* rising edge trigger *)
 rtExecute(CLK:= i_xExecute);
-IF rtExecute.Q THEN
+IF rtExecute.Q AND NOT q_xError THEN
     q_xDone	:= FALSE;
     q_sResponseData := '';
-    q_xError := FALSE;
     //q_xTimeout := FALSE;
     q_sResult:= '';
     q_sLastSentString := '';
@@ -159,7 +190,7 @@ CASE iStep OF
             iStep := 0;
         END_IF
 
-    9000:
+    9000: (* fault: latched until i_xAcknowledge *)
         q_xError := TRUE;
 
 

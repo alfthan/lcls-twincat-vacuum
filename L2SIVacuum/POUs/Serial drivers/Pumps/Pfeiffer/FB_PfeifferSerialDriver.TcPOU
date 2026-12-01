@@ -2,9 +2,23 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PfeifferSerialDriver" Id="{ae4993b2-9a7a-48a9-a98a-cb5b06b3f43a}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PfeifferSerialDriver
+(*
+Drives the serial transactions that poll a Pfeiffer RC400 pump controller.
+
+A communication fault is latched in q_xError (step 9000) and is cleared only by
+a rising edge on i_xAcknowledge, which acknowledges the fault here and in the
+transaction it owns.  Dropping i_xExecute does not clear the fault, and a rising
+edge on i_xExecute is refused while q_xError is latched.
+
+History:
+2026-12-01 (agent, TASK-737): added i_xAcknowledge and the execute interlock on
+the latched q_xError; the execute rising edge no longer clears a fault.
+*)
 VAR_INPUT
-    /// rising edge execute
+    /// rising edge execute: starts a transaction, refused while q_xError is latched
     i_xExecute: BOOL;
+    /// rising edge acknowledge: the only path that clears a latched q_xError
+    i_xAcknowledge: BOOL;
     /// Maximum wait time for reply
     i_tTimeOut: TIME := TIME#1s0ms;
     i_stControl: ST_PfeifferControl;
@@ -26,7 +40,10 @@ VAR_IN_OUT
 END_VAR
 VAR
     rtExecute: R_TRIG;
+    rtAcknowledge: R_TRIG;
     iStep: INT;
+    xBusy: BOOL; // TRUE while a transaction is in progress (not idle, done, latched)
+    xAckTrans: BOOL; // one-cycle acknowledge pulse for the transaction
     sSendData: STRING;
     fbPfeifferTransaction: FB_PfeifferTransaction;
     fbFormatString: FB_FormatString;
@@ -39,11 +56,25 @@ IF NOT i_stControl.xEnableComm THEN
     _A_ClearStatus();
 END_IF
 
+(* A communication fault is latched in step 9000 and is cleared only by a rising
+   edge on i_xAcknowledge.  Dropping i_xExecute does not clear it, and a rising
+   edge on i_xExecute is refused while q_xError is latched, so a new transaction
+   can only start from an acknowledged (known-safe) state. *)
+xBusy := (iStep <> 0) AND (iStep <> 8000) AND (iStep <> 9000);
+
+(* acknowledge of the latched fault - the only clear path *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q AND NOT xBusy AND q_xError THEN
+    q_xError := FALSE;
+    q_sResult := '';
+    iStep := 0;
+    xAckTrans := TRUE; (* acknowledge the fault latched in the transaction too *)
+END_IF
+
 (* rising edge trigger *)
 rtExecute(CLK:= i_xExecute);
-IF rtExecute.Q  THEN
+IF rtExecute.Q AND NOT q_xError THEN
     q_xDone	:= FALSE;
-    q_xError := FALSE;
     q_sResult:= '';
     IF  i_stControl.xEnableComm THEN
         a_ClearTrans();  (* to provide rising edge for execute *)
@@ -519,7 +550,7 @@ CASE iStep OF
             iStep := 0;
         END_IF
 
-    9000:
+    9000: (* fault: latched until i_xAcknowledge *)
         _A_ClearStatus();
         a_ClearTrans();  (* to provide rising edge for execute *)
         q_xError := TRUE;
@@ -528,10 +559,12 @@ END_CASE
 
 //call transaction
 fbPfeifferTransaction(
+    i_xAcknowledge:= xAckTrans, (* one-cycle acknowledge pulse *)
     i_iAddress:= i_stControl.iSerialAddress,
     i_tTimeOut:= i_tTimeOut,
     iq_stSerialRXBuffer:= iq_stSerialRXBuffer,
     iq_stSerialTXBuffer:= iq_stSerialTXBuffer );
+xAckTrans := FALSE;
 
 q_stStatus.xTimeout := fbPfeifferTransaction.q_xTimeout;
 q_sLastSentString := fbPfeifferTransaction.q_sLastSentString;

@@ -2,39 +2,111 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PFEIFFER_COM" Id="{8acfeb34-8814-43c5-b863-afc50afa2539}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PFEIFFER_COM
+(*
+Polls the Pfeiffer RC400 pump controllers on one RS-485 interface, one pump per
+cycle.  Pass the control/status structures and the serial RX/TX buffers.
+
+Communication faults are latched in q_xError until a rising edge on
+i_xAcknowledge.  Acknowledging also releases the pump that raised the fault;
+dropping execute or scanning the next pump never clears a latched fault, and the
+faulty pump refuses new transactions until it has been acknowledged.
+
+History:
+2026-12-01 (agent, TASK-737): added i_xAcknowledge and the latched
+q_xError/q_xTimeout/q_iErrorPump/q_sResult outputs; a pump fault is no longer
+dismissed by dropping execute.
+*)
 VAR_IN_OUT
     astPfeifferControl: ARRAY[1..gcMaxPfeifferPumps] OF ST_PfeifferControl;
     astPfeifferStatus: ARRAY[1..gcMaxPfeifferPumps] OF ST_PfeifferStatus;
     SerialRXBuffer: ComBuffer;
     SerialTXBuffer: ComBuffer;
 END_VAR
+VAR_INPUT
+    /// rising edge acknowledge: the only path that clears the latched q_xError
+    i_xAcknowledge: BOOL;
+END_VAR
+VAR_OUTPUT
+    /// latched communication fault, cleared only by a rising edge on i_xAcknowledge
+    q_xError: BOOL;
+    /// TRUE when the latched fault was a reply timeout
+    q_xTimeout: BOOL;
+    /// array index of the pump that raised the latched fault, 0 when clear
+    q_iErrorPump: INT;
+    /// diagnostic message of the latched fault
+    q_sResult: STRING(255);
+END_VAR
 VAR
     afbPfeifferSerialDriver: ARRAY[1..gcMaxPfeifferPumps] OF FB_PfeifferSerialDriver;
     iPump: INT := 1;
     tTimeOut: TIME := TIME#1s0ms;
+    rtAcknowledge: R_TRIG;
+    i: INT;
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This program is called from Serial PTM IO *)
 
-(* scan the pumps one at a time *)
-afbPfeifferSerialDriver[iPump](
-    i_xExecute:= TRUE,
-    i_tTimeOut:= tTimeOut,
-    i_stControl:=astPfeifferControl[iPump] ,
-    iq_stSerialRXBuffer:= SerialRXBuffer,
-    iq_stSerialTXBuffer:=  SerialTXBuffer,
-    q_stStatus=> astPfeifferStatus[iPump] );
+(* operator acknowledge: the only path that clears the latched communication
+   fault.  Every pump is released in the same cycle; a pump that is still faulty
+   re-latches the fault on its next scan, so a transient fault cannot be hidden
+   and a persistent one cannot be retried away. *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q THEN
+    q_xError := FALSE;
+    q_xTimeout := FALSE;
+    q_iErrorPump := 0;
+    q_sResult := '';
+    FOR i := 1 TO gcMaxPfeifferPumps DO
+        afbPfeifferSerialDriver[i](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= TRUE,
+            i_tTimeOut:= tTimeOut,
+            i_stControl:= astPfeifferControl[i],
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
+    END_FOR
+ELSE
+    (* scan the pumps one at a time *)
+    afbPfeifferSerialDriver[iPump](
+        i_xExecute:= TRUE,
+        i_xAcknowledge:= FALSE,
+        i_tTimeOut:= tTimeOut,
+        i_stControl:= astPfeifferControl[iPump],
+        iq_stSerialRXBuffer:= SerialRXBuffer,
+        iq_stSerialTXBuffer:= SerialTXBuffer,
+        q_stStatus=> astPfeifferStatus[iPump] );
 
-IF afbPfeifferSerialDriver[iPump].q_xDone
-OR afbPfeifferSerialDriver[iPump].q_xError
-THEN
-        (* reset for next time *)
-        afbPfeifferSerialDriver[iPump]( i_xExecute:= FALSE, iq_stSerialRXBuffer:= SerialRXBuffer, iq_stSerialTXBuffer:=  SerialTXBuffer);
+    IF afbPfeifferSerialDriver[iPump].q_xError THEN
+        (* latch the pump fault: it stays until the operator acknowledges and is
+           not cleared by dropping execute or by moving on to the next pump *)
+        q_xError := TRUE;
+        q_xTimeout := afbPfeifferSerialDriver[iPump].q_xTimeout;
+        q_iErrorPump := iPump;
+        q_sResult := afbPfeifferSerialDriver[iPump].q_sResult;
+        (* drop execute; the pump fault stays latched inside its driver *)
+        afbPfeifferSerialDriver[iPump](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= FALSE,
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
         (* select next pump *)
         iPump := iPump + 1;
         IF iPump > gcMaxPfeifferPumps THEN
             iPump:= 1;
         END_IF
+    ELSIF afbPfeifferSerialDriver[iPump].q_xDone THEN
+        (* reset for next time *)
+        afbPfeifferSerialDriver[iPump](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= FALSE,
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
+        (* select next pump *)
+        iPump := iPump + 1;
+        IF iPump > gcMaxPfeifferPumps THEN
+            iPump:= 1;
+        END_IF
+    END_IF
 END_IF]]></ST>
     </Implementation>
   </POU>

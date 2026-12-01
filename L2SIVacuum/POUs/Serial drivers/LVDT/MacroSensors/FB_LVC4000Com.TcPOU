@@ -12,6 +12,15 @@ Usage:
 Pass the array of your LVC4000 structures to the FB, along with your serial RX and TX buffers.
 Also pass the number of LVC-4000 connected to the bus. This must be less than gcMaxLVC4000.
 
+Communication faults are latched in q_xError until a rising edge on
+i_xAcknowledge.  Acknowledging also releases the unit that raised the fault;
+dropping execute or moving on to the next unit never clears a latched fault,
+and the faulty unit refuses new transactions until it has been acknowledged.
+
+History:
+2026-12-01 (agent, TASK-737): added i_xAcknowledge and the latched
+q_xError/q_xTimeout/q_iErrorUnit/q_sResult outputs; a unit fault is no longer
+dismissed by dropping execute.
 *)
 VAR_IN_OUT
     iq_astLVC4000: ARRAY[1..gcMaxLVC4000] OF ST_SerLVC4000;
@@ -21,35 +30,93 @@ VAR_IN_OUT
 END_VAR
 VAR_INPUT
     i_iQty	:	INT := 0;
+    /// rising edge acknowledge: the only path that clears the latched q_xError
+    i_xAcknowledge	:	BOOL;
+END_VAR
+VAR_OUTPUT
+    /// latched communication fault, cleared only by a rising edge on i_xAcknowledge
+    q_xError	:	BOOL;
+    /// TRUE when the latched fault was a reply timeout
+    q_xTimeout	:	BOOL;
+    /// array index of the unit that raised the latched fault, 0 when clear
+    q_iErrorUnit	:	INT;
+    /// diagnostic message of the latched fault
+    q_sResult	:	STRING(255);
 END_VAR
 VAR
     iUnit: INT := 1;
     tTimeOut: TIME := TIME#1s0ms;
+    rtAcknowledge: R_TRIG;
+    i: INT;
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This program is called from Serial PTM IO *)
 
 i_iQty := MIN(i_iQty, gcMaxLVC4000);
 
-(* scan the units one at a time *)
-afbLVC4000SerialDriver[iUnit](
-    i_xExecute:= TRUE,
-    i_tTimeOut:= tTimeOut,
-    iq_stLVC4000:=iq_astLVC4000[iUnit] ,
-    iq_stSerialRXBuffer:= SerialRXBuffer,
-    iq_stSerialTXBuffer:=  SerialTXBuffer,
-    );
+(* operator acknowledge: the only path that clears the latched communication
+   fault.  Every unit is released in the same cycle; a unit that is still faulty
+   re-latches the fault on its next scan, so a transient fault cannot be hidden
+   and a persistent one cannot be retried away. *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q THEN
+    q_xError := FALSE;
+    q_xTimeout := FALSE;
+    q_iErrorUnit := 0;
+    q_sResult := '';
+    FOR i := 1 TO gcMaxLVC4000 DO
+        afbLVC4000SerialDriver[i](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= TRUE,
+            i_tTimeOut:= tTimeOut,
+            iq_stLVC4000:= iq_astLVC4000[i],
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
+    END_FOR
+ELSE
+    (* scan the units one at a time *)
+    afbLVC4000SerialDriver[iUnit](
+        i_xExecute:= TRUE,
+        i_xAcknowledge:= FALSE,
+        i_tTimeOut:= tTimeOut,
+        iq_stLVC4000:= iq_astLVC4000[iUnit],
+        iq_stSerialRXBuffer:= SerialRXBuffer,
+        iq_stSerialTXBuffer:= SerialTXBuffer );
 
-IF afbLVC4000SerialDriver[iUnit].q_xDone
-OR afbLVC4000SerialDriver[iUnit].q_xError
-THEN
-        (* reset for next time *)
-        afbLVC4000SerialDriver[iUnit]( i_xExecute:= FALSE, iq_stLVC4000:=iq_astLVC4000[iUnit], iq_stSerialRXBuffer:= SerialRXBuffer, iq_stSerialTXBuffer:=  SerialTXBuffer);
-        (* select next pump *)
+    IF afbLVC4000SerialDriver[iUnit].q_xError THEN
+        (* latch the unit fault: it stays until the operator acknowledges and is
+           not cleared by dropping execute or by moving on to the next unit *)
+        q_xError := TRUE;
+        q_xTimeout := afbLVC4000SerialDriver[iUnit].q_xTimeout;
+        q_iErrorUnit := iUnit;
+        q_sResult := afbLVC4000SerialDriver[iUnit].q_sResult;
+        (* drop execute; the unit fault stays latched inside its driver *)
+        afbLVC4000SerialDriver[iUnit](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= FALSE,
+            iq_stLVC4000:= iq_astLVC4000[iUnit],
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
+        (* select next unit *)
         iUnit := iUnit + 1;
         IF iUnit > i_iQty THEN
             iUnit:= 1;
         END_IF
+    ELSIF afbLVC4000SerialDriver[iUnit].q_xDone THEN
+        (* reset for next time *)
+        afbLVC4000SerialDriver[iUnit](
+            i_xExecute:= FALSE,
+            i_xAcknowledge:= FALSE,
+            i_tTimeOut:= tTimeOut,
+            iq_stLVC4000:= iq_astLVC4000[iUnit],
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer );
+        (* select next unit *)
+        iUnit := iUnit + 1;
+        IF iUnit > i_iQty THEN
+            iUnit:= 1;
+        END_IF
+    END_IF
 END_IF]]></ST>
     </Implementation>
   </POU>
