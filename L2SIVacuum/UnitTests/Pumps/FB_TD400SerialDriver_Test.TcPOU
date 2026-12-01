@@ -1,0 +1,111 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_TD400SerialDriver_Test" Id="{6ACE5A8D-3734-4D4D-A4C9-C1D44DC9FF79}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+FB_TD400SerialDriver_Test
+Purpose: TcUnit suite for the setpoint frequency (P24) validation of FB_TD400SerialDriver.
+Usage: instantiated by PRG_Test, which runs TcUnit once the PLC project is downloaded.
+Objectives: prove that a requested setpoint frequency can never be commanded outside the allowed
+    span - in-span requests pass unchanged, out-of-range requests are clamped to the nearest bound,
+    and an inverted (misconfigured) span is rejected instead of commanding an arbitrary value.
+History:
+2026-12-01 - Added with the P24 setpoint validation of FB_TD400SerialDriver (task #706).
+*)
+FUNCTION_BLOCK FB_TD400SerialDriver_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    fb_TD400Driver : FB_TD400SerialDriver; // block under test, used for its validation method
+    wClamped : WORD;                       // setpoint frequency returned by M_ClampSetpointFreq, Hz
+    xRejected : BOOL;                      // TRUE when M_ClampSetpointFreq refused the request
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_SetpointFreqValidation();
+]]></ST>
+    </Implementation>
+    <Method Name="M_SetpointFreqValidation" Id="{343CED34-585E-40B4-B6B4-E217F0671D25}">
+      <Declaration><![CDATA[METHOD M_SetpointFreqValidation
+VAR_INPUT
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* A request inside the configured span is commanded unchanged *)
+TEST('TD400_SetpointFreq_InSpan');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 120,
+    wMin := 50,
+    wMax := 150,
+    q_xRejected => xRejected);
+AssertEquals_INT(120, WORD_TO_INT(wClamped), 'in-span setpoint frequency was modified');
+AssertFalse(xRejected, 'in-span setpoint frequency was rejected');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_InSpan');
+
+(* The configured bounds themselves are valid setpoints *)
+TEST('TD400_SetpointFreq_AtBounds');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 150,
+    wMin := 50,
+    wMax := 150,
+    q_xRejected => xRejected);
+AssertEquals_INT(150, WORD_TO_INT(wClamped), 'upper bound setpoint frequency was modified');
+AssertFalse(xRejected, 'upper bound setpoint frequency was rejected');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 50,
+    wMin := 50,
+    wMax := 150,
+    q_xRejected => xRejected);
+AssertEquals_INT(50, WORD_TO_INT(wClamped), 'lower bound setpoint frequency was modified');
+AssertFalse(xRejected, 'lower bound setpoint frequency was rejected');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_AtBounds');
+
+(* A request above the configured maximum is clamped down to it *)
+TEST('TD400_SetpointFreq_AboveMax');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 200,
+    wMin := 50,
+    wMax := 150,
+    q_xRejected => xRejected);
+AssertEquals_INT(150, WORD_TO_INT(wClamped), 'above-max setpoint frequency was not clamped to P18');
+AssertFalse(xRejected, 'above-max setpoint frequency was rejected instead of clamped');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_AboveMax');
+
+(* A request below the configured minimum is clamped up to it *)
+TEST('TD400_SetpointFreq_BelowMin');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 10,
+    wMin := 50,
+    wMax := 150,
+    q_xRejected => xRejected);
+AssertEquals_INT(50, WORD_TO_INT(wClamped), 'below-min setpoint frequency was not clamped to P19');
+AssertFalse(xRejected, 'below-min setpoint frequency was rejected instead of clamped');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_BelowMin');
+
+(* An inverted span (P18 < P19, i.e. a misconfigured controller) gives no safe setpoint, so the
+   request is rejected and must not be commanded *)
+TEST('TD400_SetpointFreq_InvertedSpan');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 100,
+    wMin := 150,
+    wMax := 50,
+    q_xRejected => xRejected);
+AssertTrue(xRejected, 'inverted span did not reject the setpoint frequency');
+AssertEquals_INT(150, WORD_TO_INT(wClamped), 'inverted span did not report the lower bound');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_InvertedSpan');
+
+(* The vendor span of the WORD parameter P24 starts at 0 Hz *)
+TEST('TD400_SetpointFreq_VendorSpan');
+wClamped := fb_TD400Driver.M_ClampSetpointFreq(
+    wRequested := 0,
+    wMin := gc_wMinSetpointFreqP24,
+    wMax := gc_wMaxSetpointFreqP24,
+    q_xRejected => xRejected);
+AssertEquals_INT(0, WORD_TO_INT(wClamped), 'vendor span lower end was modified');
+AssertFalse(xRejected, 'vendor span lower end was rejected');
+TEST_FINISHED_NAMED('TD400_SetpointFreq_VendorSpan');]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

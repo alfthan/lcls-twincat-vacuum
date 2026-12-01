@@ -1,7 +1,23 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TD400SerialDriver" Id="{6aa8a7e5-fb0f-4104-9ec2-4e233db37ea0}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_TD400SerialDriver
+    <Declaration><![CDATA[(*
+FB_TD400SerialDriver
+Purpose: run the parameter transactions of an Oerlikon Leybold TD400 pump controller over the
+    EL6002 serial link (poll P3, P4, P5, P11, P20, P24, P32, P127 and P171, and write the setpoint
+    frequency P24 when the caller asks for a different speed).
+Usage: called once per scan by FB_OERLIKON_TD400_COM with the serial buffers and the
+    ST_TD400Control / ST_TD400Status structures wired in.  Execute rises to start one parameter
+    pass; the pass reports q_xDone, q_xError or q_xTimeout together with q_sResult.
+Objectives: never hand a caller-supplied value to the controller unchecked, report every fault with
+    an explicit message, and keep every transaction non-blocking so the PLC cycle stays responsive.
+History:
+2026-12-01 - Validate the requested setpoint frequency iq_stControl.wSetSetpointFreq_P24 against the
+             controller's configured P19..P18 span (intersected with the vendor span of P24) before
+             it can be commanded, mirror the clamped value to the caller and to q_stStatus, and
+             report a clamp or a rejection on q_xError with a message (task #706).
+*)
+FUNCTION_BLOCK FB_TD400SerialDriver
 VAR_INPUT
     /// rising edge execute
     i_xExecute: BOOL;
@@ -37,6 +53,16 @@ VAR
     bSetFreq : BOOL := FALSE; //flag to write to controller to set new frequency
     nOldSetSetpointFreq_P24 : WORD; //local value for setpoint frequency parameter to compare with new value
     bControlDisabled : BOOL := TRUE; //flag to enable setting frequency
+    (* Setpoint frequency (P24) validation - see the block header *)
+    wSetpointFreqRequest : WORD;     //requested setpoint frequency of this scan, in Hz, before validation
+    wSetpointFreqCmd : WORD;         //setpoint frequency that may be commanded, in Hz: the request clamped into the allowed span
+    wSetpointFreqMin : WORD;         //lower bound of the allowed span, in Hz (configured P19 intersected with the vendor span)
+    wSetpointFreqMax : WORD;         //upper bound of the allowed span, in Hz (configured P18 intersected with the vendor span)
+    xSetpointFreqRejected : BOOL;    //TRUE while the request cannot be accepted because the allowed span is inverted
+    xSetpointFreqClamped : BOOL;     //TRUE when the request had to be clamped and the clamp still has to be reported
+    rtSetpointFreqRejected : R_TRIG; //reports a rejected request once per occurrence instead of on every scan
+    sSetpointFreqClampedMesg : STRING := 'Setpoint frequency P24 request %u Hz is outside the allowed %u..%u Hz span - commanding %u Hz';
+    sSetpointFreqRejectedMesg : STRING := 'Setpoint frequency P24 request %u Hz rejected - the allowed span %u..%u Hz is inverted (P18 < P19)';
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -47,18 +73,56 @@ IF q_stStatus.wMinSetpointFreq_P19 <> 0 AND q_stStatus.wMaxSetpointFreq_P18 <> 0
     IF bControlDisabled THEN
         iq_stControl.wSetSetpointFreq_P24 := q_stStatus.wSetpointFreq_P24;
         nOldSetSetpointFreq_P24 := q_stStatus.wSetpointFreq_P24;
+        wSetpointFreqCmd := q_stStatus.wSetpointFreq_P24; //frequency the pump is known to run at
         bControlDisabled := FALSE;
         bSetFreq := FALSE;
+        xSetpointFreqRejected := FALSE;
     ELSE
-        IF nOldSetSetpointFreq_P24 <> iq_stControl.wSetSetpointFreq_P24 THEN
-            nOldSetSetpointFreq_P24 := iq_stControl.wSetSetpointFreq_P24;
-            bSetFreq := TRUE;
+        (* The allowed span is the window the TD400 is configured with (P19..P18) intersected with the
+           vendor span of parameter P24.  A request from an operator or a sequence is never commanded
+           as it arrives: it is clamped into that span here, before the change detection below can
+           raise bSetFreq and before step 30 writes P24. *)
+        wSetpointFreqRequest := iq_stControl.wSetSetpointFreq_P24;
+        wSetpointFreqMin := q_stStatus.wMinSetpointFreq_P19;
+        IF wSetpointFreqMin < gc_wMinSetpointFreqP24 THEN
+            wSetpointFreqMin := gc_wMinSetpointFreqP24;
+        END_IF
+        wSetpointFreqMax := q_stStatus.wMaxSetpointFreq_P18;
+        IF wSetpointFreqMax > gc_wMaxSetpointFreqP24 THEN
+            wSetpointFreqMax := gc_wMaxSetpointFreqP24;
+        END_IF
+        wSetpointFreqCmd := M_ClampSetpointFreq(
+            wRequested := wSetpointFreqRequest,
+            wMin := wSetpointFreqMin,
+            wMax := wSetpointFreqMax,
+            q_xRejected => xSetpointFreqRejected);
+
+        IF xSetpointFreqRejected THEN
+            (* Reject: an inverted span leaves no safe value to command.  The pump keeps its last
+               commanded frequency and the request stays pending, so it is applied once the controller
+               reports a usable span again. *)
+            wSetpointFreqCmd := nOldSetSetpointFreq_P24;
+        ELSE
+            IF wSetpointFreqCmd <> wSetpointFreqRequest THEN
+                (* Clamp: mirror the value that is actually commanded back to the caller and to the
+                   status, so the requested and the commanded frequency never disagree. *)
+                iq_stControl.wSetSetpointFreq_P24 := wSetpointFreqCmd;
+                q_stStatus.wSetpointFreq_P24 := wSetpointFreqCmd;
+                xSetpointFreqClamped := TRUE;
+            END_IF
+
+            IF nOldSetSetpointFreq_P24 <> wSetpointFreqCmd THEN
+                nOldSetSetpointFreq_P24 := wSetpointFreqCmd;
+                bSetFreq := TRUE;
+            END_IF
         END_IF
     END_IF
 ELSE
     iq_stControl.wSetSetpointFreq_P24 := q_stStatus.wSetpointFreq_P24;
+    wSetpointFreqCmd := q_stStatus.wSetpointFreq_P24;
     bControlDisabled := TRUE;
     bSetFreq := FALSE;
+    xSetpointFreqRejected := FALSE;
 END_IF
 
 (* rising edge trigger *)
@@ -104,7 +168,7 @@ CASE iStep OF
         IF bSetFreq THEN
             fbTD400Transaction.i_wPKE := 16#2000 OR 24;
             fbTD400Transaction.i_bIND := 0;
-            fbTD400Transaction.i_dwPWE := WORD_TO_DWORD(iq_stControl.wSetSetpointFreq_P24);
+            fbTD400Transaction.i_dwPWE := WORD_TO_DWORD(wSetpointFreqCmd); //validated (clamped) setpoint frequency
             fbTD400Transaction.i_xExecute := TRUE;
 
             IF fbTD400Transaction.q_xError THEN
@@ -243,6 +307,18 @@ CASE iStep OF
 
 END_CASE
 
+(* Report a setpoint frequency that had to be clamped or rejected.  This is done after the execute
+   edge has been handled above, so the message is not cleared again in the same scan. *)
+IF xSetpointFreqClamped THEN
+    xSetpointFreqClamped := FALSE;
+    a_SetpointFreqClampedMesg();
+END_IF
+
+rtSetpointFreqRejected(CLK := xSetpointFreqRejected);
+IF rtSetpointFreqRejected.Q THEN
+    a_SetpointFreqRejectedMesg();
+END_IF
+
 fbTD400Transaction(
     i_wControlWord:= i_wControlWord,
     i_tTimeOut:= i_tTimeOut,
@@ -300,5 +376,55 @@ a_ClearStatus();
 q_xTimeout := fbTD400Transaction.q_xTimeout;]]></ST>
       </Implementation>
     </Action>
+    <Action Name="a_SetpointFreqClampedMesg" Id="{FA67295D-BBCE-4A12-9213-1245A060CF31}">
+      <Implementation>
+        <ST><![CDATA[fbFormatString( sformat:=sSetpointFreqClampedMesg,
+    arg1:=F_WORD(wSetpointFreqRequest),
+    arg2:=F_WORD(wSetpointFreqMin),
+    arg3:=F_WORD(wSetpointFreqMax),
+    arg4:=F_WORD(wSetpointFreqCmd),
+    sOut => q_sResult);
+
+q_xError := TRUE; //the requested frequency was clamped and is not commanded as it arrived]]></ST>
+      </Implementation>
+    </Action>
+    <Action Name="a_SetpointFreqRejectedMesg" Id="{5310189F-6A9D-4419-8353-58A5E6C4B2B9}">
+      <Implementation>
+        <ST><![CDATA[fbFormatString( sformat:=sSetpointFreqRejectedMesg,
+    arg1:=F_WORD(wSetpointFreqRequest),
+    arg2:=F_WORD(wSetpointFreqMin),
+    arg3:=F_WORD(wSetpointFreqMax),
+    sOut => q_sResult);
+
+q_xError := TRUE; //the requested frequency was rejected, the pump keeps its last commanded value]]></ST>
+      </Implementation>
+    </Action>
+    <Method Name="M_ClampSetpointFreq" Id="{1F9F503A-72DC-4898-9D21-BA903154E27D}">
+      <Declaration><![CDATA[METHOD M_ClampSetpointFreq : WORD
+VAR_INPUT
+    wRequested : WORD; //requested setpoint frequency, in Hz, as supplied by the caller
+    wMin : WORD;       //lower bound of the allowed span, in Hz
+    wMax : WORD;       //upper bound of the allowed span, in Hz
+END_VAR
+VAR_OUTPUT
+    q_xRejected : BOOL; //TRUE when the span is inverted and the request must not be commanded
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Clamp a requested setpoint frequency (P24) into the allowed span and state whether the request
+   may be commanded at all.
+   - wRequested inside wMin..wMax  -> returned unchanged, q_xRejected = FALSE
+   - wRequested outside wMin..wMax -> returns the nearest bound, q_xRejected = FALSE
+   - wMin > wMax (inverted span)   -> returns wMin, q_xRejected = TRUE; the caller must not command
+     the value, because no safe setpoint can be derived from a misconfigured span *)
+IF wMin > wMax THEN
+    q_xRejected := TRUE;
+    M_ClampSetpointFreq := wMin;
+ELSE
+    q_xRejected := FALSE;
+    M_ClampSetpointFreq := LIMIT(wMin, wRequested, wMax);
+END_IF]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

@@ -4,6 +4,11 @@
     <Declaration><![CDATA[VAR_GLOBAL CONSTANT
     gc_iSizeOfGGOArray : INT := 50;
     gc_GaugeValidState :	INT := 4;
+    (* Vendor span of the Oerlikon TD400 setpoint frequency parameter P24, in Hz.
+       P24 is transferred as an unsigned 16 bit WORD, so the parameter itself spans 0..65535 Hz;
+       the controller's configured minimum/maximum setpoint frequencies (P19/P18) narrow it further. *)
+    gc_wMinSetpointFreqP24 : WORD := 0;     // lower end of the vendor span of P24 (setpoint frequency, Hz)
+    gc_wMaxSetpointFreqP24 : WORD := 65535; // upper end of the vendor span of P24 (setpoint frequency, Hz)
 END_VAR
 ]]></Declaration>
   </GVL>

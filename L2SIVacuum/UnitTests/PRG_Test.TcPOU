@@ -7,6 +7,7 @@ VAR
     fb_VRC_Test: FB_VRC_Test;
     fb_PIP_Test: FB_PIP_Test;
     fb_PTM_Test: FB_PTM_Test;
+    fb_TD400SerialDriver_Test: FB_TD400SerialDriver_Test;
     fb_GPI_Test:FB_GPI_Test;
     fb_GCC_Test:FB_GCC_Test;
 
