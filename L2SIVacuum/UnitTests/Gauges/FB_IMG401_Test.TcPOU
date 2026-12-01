@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_IMG401_Test" Id="{1e63acf5-ffac-4d5e-ad50-99f1ee21148d}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    FB_IMG401_Test - TcUnit suite for FB_IMG401 and its site permit F_IMG401_ILK.
+
+    PURPOSE
+        Exercises the IMG401 hot cathode without hardware: the site permit function
+        on its own, and the block's handover of the external interlock permit.
+
+    OBJECTIVES
+        - F_IMG401_ILK: above the protection setpoint, below it, with an invalid
+          reading, and inside the hysteresis band while the high voltage is on.
+        - FB_IMG401: no permit keeps the high voltage off, a permit lets it follow
+          the switch, and a withdrawn permit drops it at once.
+
+    USAGE
+        Instantiated in UnitTests/PRG_Test and run by TcUnit.RUN().
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1490 (task #814), which moved the interlock
+            condition out of FB_IMG401 into F_IMG401_ILK.
+*)
+FUNCTION_BLOCK FB_IMG401_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    PG : ST_VG; // Simulated gauge whose pressure protects the IMG401
+    fb_IMG401 : FB_IMG401; // Block under test
+    xPermit : BOOL; // Site permit, normally the result of F_IMG401_ILK
+    cycle : INT := 0; // Test cycle counter, incremented once per suite call
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_ILK_Function();
+M_Permit();
+cycle := cycle+1;]]></ST>
+    </Implementation>
+    <Method Name="M_ILK_Function" Id="{c8d3e2a3-7ee7-4a30-8263-1b63d489ce1a}">
+      <Declaration><![CDATA[(* Calls the site permit function directly. Needs no simulated cycles, so it runs once. *)
+METHOD M_ILK_Function
+VAR
+    stProtect : ST_VG; // IMG401 side of the permit: protection setpoint, hysteresis, HV state
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Only once: these checks call the permit function directly and need no cycles. *)
+IF cycle <> 0 THEN
+    RETURN;
+END_IF
+
+stProtect.rPRO_SP := 1.0E-3;
+stProtect.rHYS_PR := 1.0E-3;
+stProtect.q_xHV_DIS := FALSE;
+
+(* Protecting gauge above the protection setpoint: no permit. *)
+TEST('IMG401_ILK_Above_Setpoint');
+This^.PG.rPRESS := 1.0E-2;
+This^.PG.xPRESS_OK := TRUE;
+AssertFalse(F_IMG401_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_IMG401_ILK permitted the HV with the protecting gauge above the setpoint');
+TEST_FINISHED_NAMED('IMG401_ILK_Above_Setpoint');
+
+(* Protecting gauge at or below the protection setpoint with a valid reading: permit. *)
+TEST('IMG401_ILK_Below_Setpoint');
+This^.PG.rPRESS := 1.0E-5;
+This^.PG.xPRESS_OK := TRUE;
+AssertTrue(F_IMG401_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+           'F_IMG401_ILK withheld the permit with the protecting gauge below the setpoint');
+TEST_FINISHED_NAMED('IMG401_ILK_Below_Setpoint');
+
+(* Unreadable protecting gauge: no permit, even well below the setpoint (fail safe). *)
+TEST('IMG401_ILK_PG_Invalid');
+This^.PG.rPRESS := 1.0E-5;
+This^.PG.xPRESS_OK := FALSE;
+AssertFalse(F_IMG401_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_IMG401_ILK permitted the HV with an invalid protecting-gauge reading');
+TEST_FINISHED_NAMED('IMG401_ILK_PG_Invalid');
+
+(* Above the setpoint but inside setpoint + hysteresis with the HV on: hold the permit. *)
+TEST('IMG401_ILK_Hysteresis_Hold');
+This^.PG.rPRESS := 1.5E-3;
+This^.PG.xPRESS_OK := TRUE;
+stProtect.q_xHV_DIS := TRUE;
+AssertTrue(F_IMG401_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+           'F_IMG401_ILK dropped the permit inside the hysteresis band while the HV was on');
+TEST_FINISHED_NAMED('IMG401_ILK_Hysteresis_Hold');
+
+(* Past setpoint + hysteresis: drop the permit. *)
+TEST('IMG401_ILK_Hysteresis_Exceeded');
+This^.PG.rPRESS := 5.0E-3;
+This^.PG.xPRESS_OK := TRUE;
+AssertFalse(F_IMG401_ILK(i_stPG := This^.PG, i_stIG := stProtect),
+            'F_IMG401_ILK held the permit past setpoint + hysteresis');
+TEST_FINISHED_NAMED('IMG401_ILK_Hysteresis_Exceeded');]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_Permit" Id="{35e38536-97b4-4eee-adab-3ca042f378ca}">
+      <Declaration><![CDATA[(* Drives the block cycle by cycle and checks that it only follows the permit input. *)
+METHOD M_Permit
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('IMG401_Permit_Denied');
+TEST('IMG401_Permit_Granted');
+TEST('IMG401_Permit_Lost');
+
+CASE cycle OF
+    1:
+    (* High voltage requested with no permit: the block must not energise. *)
+    This^.xPermit := FALSE;
+    This^.fb_IMG401.M_HVE(TRUE);
+
+    3:
+    AssertFalse(This^.fb_IMG401.IG.q_xHV_DIS, 'IMG401 q_xHV_DIS set without a permit');
+    AssertFalse(This^.fb_IMG401.IG.xILKOk, 'IMG401 xILKOk set without a permit');
+    TEST_FINISHED_NAMED('IMG401_Permit_Denied');
+
+    4:
+    (* Permit granted with the high voltage requested: the block follows the switch. *)
+    This^.xPermit := TRUE;
+    This^.fb_IMG401.M_HVE(TRUE);
+
+    6:
+    AssertTrue(This^.fb_IMG401.IG.q_xHV_DIS, 'IMG401 q_xHV_DIS not set with a permit');
+    AssertTrue(This^.fb_IMG401.IG.xILKOk, 'IMG401 xILKOk not set with a permit');
+    TEST_FINISHED_NAMED('IMG401_Permit_Granted');
+
+    7:
+    (* Permit withdrawn while the gauge is on: the high voltage drops at once. *)
+    This^.xPermit := FALSE;
+
+    8:
+    AssertFalse(This^.fb_IMG401.IG.q_xHV_DIS, 'IMG401 q_xHV_DIS held after the permit was lost');
+    AssertFalse(This^.fb_IMG401.IG.xHV_SW, 'IMG401 xHV_SW held after the permit was lost');
+    AssertFalse(This^.fb_IMG401.IG.xILKOk, 'IMG401 xILKOk held after the permit was lost');
+    TEST_FINISHED_NAMED('IMG401_Permit_Lost');
+END_CASE
+
+This^.fb_IMG401(i_xExtILK_OK := This^.xPermit, IG => );]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

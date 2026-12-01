@@ -1,0 +1,77 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_IMG401_ILK" Id="{5ba3127b-9b89-43df-a692-bd3d5c28f40b}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+    F_IMG401_ILK - site interlock permit for one MKS IMG401 hot cathode ion gauge.
+
+    PURPOSE
+        Single-purpose site function: returns TRUE only while the IMG401 ion gauge
+        may have its high voltage enabled, and FALSE otherwise. This is the one
+        place the IMG401 permit is evaluated; FB_IMG401 only holds the permit
+        input and owns no site interlock condition of its own.
+
+    USAGE
+        The site keeps the protecting gauge and wires the permit into the block:
+
+            IMG401_GCC_01(
+                i_xExtILK_OK := F_IMG401_ILK(
+                                    i_stPG := stPirani_GCC_01.IG,
+                                    i_stIG := IMG401_GCC_01.IG),
+                IG => );
+            IMG401_GCC_01.M_HVE(bEnable := IMG401_GCC_01.IG.xHV_SW);
+
+        Hand in the gauge that protects the IMG401 (normally the pirani in the
+        same location) and the IMG401's own gauge struct. The IMG401 struct is
+        read one cycle behind the block call, which is what the hysteresis hold
+        needs.
+
+    OBJECTIVES
+        - Externalise the interlock from the reusable device block, so a site can
+          change the permit without editing FB_IMG401.
+        - Conditions, unchanged from FB_IMG401, which is where they were defined:
+            permit  the protecting gauge reads at or below i_stIG.rPRO_SP with a
+                    valid reading
+            hold    while the IMG401 high voltage is enabled, until the IMG401
+                    reading or the protecting gauge reading rises above
+                    i_stIG.rPRO_SP + i_stIG.rHYS_PR
+          The hold is the hysteresis that keeps the gauge from rapid power
+          cycling near the turn-on boundary.
+        - Fail safe: the permit starts FALSE and only a satisfied branch sets it
+          TRUE, so an unreadable protecting gauge keeps the IMG401 off.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Created for audit finding #1490: moved the PG pressure vs rPRO_SP
+            interlock condition, including its hysteresis, out of FB_IMG401.
+
+    NOTE
+        i_stIG.rPRO_SP and i_stIG.rHYS_PR are the persistent protection setpoint
+        and hysteresis (the PRO_SP and SP_HYS PVs); they stay on the gauge struct
+        and are read here.
+*)
+FUNCTION F_IMG401_ILK : BOOL
+VAR_INPUT
+    i_stPG : ST_VG; // Gauge whose pressure protects the IMG401, normally the local pirani
+    i_stIG : ST_VG; // IMG401 gauge struct: own reading, protection setpoint, hysteresis, HV state
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[(* Fail safe: withdraw the permit first, then let one satisfied branch grant it. *)
+F_IMG401_ILK := FALSE;
+
+IF (i_stPG.rPRESS <= i_stIG.rPRO_SP) AND i_stPG.xPRESS_OK THEN
+    (* The protecting gauge reads at or below the protection setpoint with a valid reading. *)
+    F_IMG401_ILK := TRUE;
+ELSIF i_stIG.q_xHV_DIS AND
+      (i_stIG.rPRESS <= (i_stIG.rPRO_SP + i_stIG.rHYS_PR)) AND
+      (i_stPG.rPRESS <= (i_stIG.rPRO_SP + i_stIG.rHYS_PR)) THEN
+    (* Hysteresis: the IMG401 is already on and neither reading has risen past the setpoint
+    plus hysteresis, so the permit is held to avoid rapid power cycling. As in the original
+    FB_IMG401 logic, the hold does not require a valid protecting-gauge reading. *)
+    F_IMG401_ILK := TRUE;
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

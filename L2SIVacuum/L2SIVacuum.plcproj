@@ -263,6 +263,9 @@
     <Compile Include="POUs\Functions\Gauges\FB_IMG401.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="POUs\Functions\Gauges\functions\F_IMG401_ILK.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="POUs\Functions\Gauges\FB_MKS909.TcPOU">
       <SubType>Code</SubType>
     </Compile>
@@ -570,6 +573,9 @@
     <Compile Include="UnitTests\Gauges\FB_GPI_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="UnitTests\Gauges\FB_IMG401_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="UnitTests\PRG_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
@@ -614,6 +620,7 @@
     <Folder Include="POUs\Functions" />
     <Folder Include="POUs\Functions\Gauges" />
     <Folder Include="POUs\Functions\Gauges\Interfaces" />
+    <Folder Include="POUs\Functions\Gauges\functions" />
     <Folder Include="POUs\Functions\Pumps\functions" />
     <Folder Include="POUs\Functions\Pumps\Interfaces" />
     <Folder Include="POUs\Functions\Valves" />

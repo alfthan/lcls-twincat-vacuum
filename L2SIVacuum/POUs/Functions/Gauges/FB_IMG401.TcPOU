@@ -1,13 +1,47 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_IMG401" Id="{4a2fc267-eb2d-4ea0-9303-08a3354738d4}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function is for the Cold Cathode MKS 500.
+    <Declaration><![CDATA[(*
+    FB_IMG401 - MKS IMG401 hot cathode ion gauge.
 
-If connected to Beckhoff EP boxes. Set the EP bit to TRUE, this is necessary for the
-IMG401-to-EP box interface because the EP boxes do not natively support the 5v IO
-signals on the gauge.
+    PURPOSE
+        Owns one IMG401: converts the analog pressure input, keeps the gauge state
+        in IG and switches the high voltage output. High voltage is enabled only
+        while the external interlock permit i_xExtILK_OK is TRUE; this block
+        evaluates no site-specific interlock condition of its own.
 
-This function provides ILK and Set Point Protection for the hot Cathode.
+    USAGE
+        The site holds the permit and wires it into i_xExtILK_OK, normally from the
+        single-purpose site function F_IMG401_ILK:
+
+            IMG401_GCC_01(
+                i_xExtILK_OK := F_IMG401_ILK(
+                                    i_stPG := stPirani_GCC_01.IG,
+                                    i_stIG := IMG401_GCC_01.IG),
+                IG => );
+            IMG401_GCC_01.M_HVE(bEnable := IMG401_GCC_01.IG.xHV_SW);
+
+        A caller that does not wire i_xExtILK_OK leaves the permit FALSE and the
+        high voltage stays off (fail safe).
+
+        If connected to Beckhoff EP boxes, set the EP bit to TRUE; this is
+        necessary for the IMG401-to-EP box interface because the EP boxes do not
+        natively support the 5v IO signals on the gauge.
+
+    OBJECTIVES
+        - Externalise the interlock: the protecting-gauge pressure test against the
+          protection setpoint and its hysteresis live in F_IMG401_ILK, not in this
+          reusable device block.
+        - Drop the high voltage as soon as the permit is withdrawn.
+        - Keep the gauge's own conversion, state evaluation, setpoint protection
+          and persistent tunables.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Added i_xExtILK_OK and moved the PG pressure vs rPRO_SP interlock
+            condition, including its hysteresis, into F_IMG401_ILK (audit finding
+            #1490, task #814). The PG input is gone: this block no longer reads the
+            protecting gauge, so callers must supply the permit.
 *)
 
 FUNCTION_BLOCK FB_IMG401 EXTENDS FB_GaugeBase
@@ -15,7 +49,7 @@ VAR_IN_OUT
 
 END_VAR
 VAR_INPUT
-    PG	:	ST_VG;
+    i_xExtILK_OK : BOOL; // External interlock permit from the site, e.g. F_IMG401_ILK; FALSE keeps the HV off
     tRecoverDelay:TIME:=T#600S; (*Delay Time after the first cycle to start the device. Default is 600S*)
 END_VAR
 VAR_OUTPUT
@@ -28,6 +62,7 @@ VAR
     rV : REAL;
     GaugeTurnOnTmr : TON;
     tStartupTimer:TON;
+    xPrevHVOn : BOOL; // HV enable output of the previous cycle, used to log a lost interlock
     iTermBits: UINT := 30518 ; // The terminal's maximum value in bits
     (*IOs to be linked*)
     /// Controls and I/Os
@@ -94,19 +129,15 @@ END_IF
 
 
 (* Ion Gauge Protection Functions *)
-(* If the PG pressure is greater than the VG.PRO_SP then the gauge is disabled *)
-(* If the PG pressure is less than the VG.PRO_SP then the gauge is enabled *)
-(* This FB also implements some hysteresis so the gauge doesn't have rapid power cycling while near the turn on boundary *)
+(* The interlock condition is not evaluated here: the site holds the permit (see F_IMG401_ILK) *)
+(* and hands it in through i_xExtILK_OK. This block only follows the permit: the high voltage *)
+(* is enabled while the switch is on and the permit is held, and both the output and the *)
+(* switch are dropped as soon as the permit is withdrawn. The hysteresis band that keeps the *)
+(* gauge from rapid power cycling lives in F_IMG401_ILK. *)
 
-
-IF PG.rPRESS <= IG.rPRO_SP AND PG.xPRESS_OK THEN
+IF i_xExtILK_OK THEN
     IG.q_xHV_DIS := IG.xHV_SW;
     IG.xILKOk := TRUE;
-ELSIF IG.q_xHV_DIS THEN
-    IF IG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR)  OR PG.rPRESS > (IG.rPRO_SP + IG.rHYS_PR) THEN
-        IG.q_xHV_DIS := FALSE;
-        IG.xHV_SW := FALSE;
-    END_IF
 ELSE
     IG.q_xHV_DIS := FALSE;
     IG.xHV_SW := FALSE;
@@ -136,7 +167,8 @@ ACT_Recover();]]></ST>
       <Implementation>
         <ST><![CDATA[// ILK logger
 IF (IG.xLog) THEN
-    IF NOT IG.xILKOk AND IG.q_xHV_DIS THEN
+    (* The permit was withdrawn while the high voltage was enabled: this block just dropped the gauge *)
+    IF NOT IG.xILKOk AND xPrevHVOn THEN
             fbLogger(sMsg:='Lost external interlock while gauge was on.', eSevr:=TcEventSeverity.Critical);
     END_IF
 
@@ -170,6 +202,7 @@ IF (IG.xLog) THEN
           stateTimer.IN := TRUE;
       END_IF
 END_IF
+xPrevHVOn := IG.q_xHV_DIS;
 
 
 ]]></ST>
