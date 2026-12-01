@@ -3,55 +3,81 @@
   <DUT Name="ST_SerLVC4000" Id="{1ecc4b20-fded-4e3a-82c1-cf810d73e466}">
     <Declaration><![CDATA[TYPE ST_SerLVC4000 :
 STRUCT
-    (* Readbacks *)
+(*
+Interface structure of one LVC-4000 LVDT signal conditioner (Macro Sensors)
+on RS-485. It is shared with the driver blocks FB_LVC4000Com /
+FB_LVC4000SerialDriver.
+
+IMPLEMENTATION STATUS - read this before commissioning an LVDT:
+  * The driver issues exactly one command, the 'getOut' voltage query, so
+    only i_iOut is live. FB_LVC4000Com refreshes it once per device scan.
+  * The calibration, ADC coefficient / offset and gain members below are
+    INERT. They are declared here and exposed to EPICS as writable PVs, but
+    FB_LVC4000SerialDriver never sends a command for them: a write is
+    silently discarded. The conditioner is NOT put into calibration mode,
+    NOT zeroed / spanned, its gain is NOT changed, and no error is reported
+    back to the client.
+  * Calibrate an LVC-4000 from its front panel or with the vendor utility
+    until the driver implements the matching commands (each needs its own
+    state in FB_LVC4000SerialDriver and its reply handling in
+    FB_LVC4000Transaction).
+
+History:
+  2026-12-01  Documented that only the voltage readback is implemented and
+              that the calibration / coefficient / gain controls are inert
+              (docs audit task 861).
+*)
+
+    (* Live readback: the answer to 'getOut', the only transaction implemented *)
     {attribute 'pytmc' := '
     pv: voltage;
     io: i;
     '}
-    i_iOut	:	INT; //Output voltage
-    (* Controls *)
+    i_iOut	:	INT; //Output voltage, read back with 'getOut' (the only implemented transaction)
+    (* Controls - INERT: mapped to writable PVs, but the driver never sends a
+       command for them, so writing these PVs has no effect on the device *)
     {attribute 'pytmc' := '
     pv: ADC_COEFF;
     io: io;
     '}
-    q_rADCsl	:	REAL; //ADC slope coeff
+    q_rADCsl	:	REAL; //ADC slope coeff [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: ADC_OFFSET;
     io: io;
     '}
-    q_rADCos	:	REAL; //ADC offset
+    q_rADCos	:	REAL; //ADC offset [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: CALIB_SET;
     io: io;
     '}
-    q_xCal	:	BOOL; //Activate calibration mode
+    q_xCal	:	BOOL; //Activate calibration mode [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: DISP_SET;
     io: io;
     '}
-    q_xFull	:	BOOL; //Set full displacement during calibration
+    q_xFull	:	BOOL; //Set full displacement during calibration [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: ZERO_SET;
     io: io;
     '}
-    q_xZero	:	BOOL; //Set zero during calibration
+    q_xZero	:	BOOL; //Set zero during calibration [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: GAIN_SET;
     io: io;
     '}
-    q_iGain	:	INT; //Set instrument gain
+    q_iGain	:	INT; //Set instrument gain [INERT - never sent to the device]
     {attribute 'pytmc' := '
     pv: CALIB_ABORT;
     io: io;
     '}
-    q_xAbortCal	:	BOOL; //Abort calibration mode
+    q_xAbortCal	:	BOOL; //Abort calibration mode [INERT - never sent to the device]
     (* Internal params *)
     {attribute 'pytmc' := '
     pv: ADDR;
     io: io;
     '}
-    iAddr	:	INT; //RS485 address
-    xTimeout	:	BOOL; //Timeout (true if no comm)
+    iAddr	:	INT; //RS485 address, used as the ':NN' prefix of every transaction
+    xTimeout	:	BOOL; //Timeout (true if no comm) - mirrors the last transaction
 END_STRUCT
 END_TYPE
 ]]></Declaration>

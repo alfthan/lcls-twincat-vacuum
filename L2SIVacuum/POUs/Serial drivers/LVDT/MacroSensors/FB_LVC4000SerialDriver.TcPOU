@@ -19,6 +19,7 @@ VAR_OUTPUT
     q_sLastReceivedString: STRING;
 END_VAR
 VAR_IN_OUT
+    /// Shared device interface - only iAddr and i_iOut are used, the other members are inert (see header)
     iq_stLVC4000	:	ST_SerLVC4000;
     iq_stSerialRXBuffer: ComBuffer;
     iq_stSerialTXBuffer: ComBuffer;
@@ -33,7 +34,38 @@ VAR
     sErrMesg : STRING := 'In step %d fbtrans failed with message: %s';
 END_VAR]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* This function block performs serial transactions with an LVC 4000 LVDT Signal Conditioner *)
+      <ST><![CDATA[(*
+LVC-4000 LVDT signal conditioner driver (Macro Sensors, RS-485).
+
+Purpose:
+  Run the serial transactions of one LVC-4000 through FB_LVC4000Transaction
+  and copy the answers into the shared ST_SerLVC4000 interface structure.
+
+Usage:
+  Call cyclically with i_xExecute TRUE (FB_LVC4000Com does that, one unit
+  per scan) and pass iq_stLVC4000 plus the shared RX / TX ComBuffers.
+  q_xDone is TRUE while the transaction is complete, q_xError latches until
+  the next rising edge of i_xExecute, and iq_stLVC4000.xTimeout mirrors the
+  transaction timeout.
+
+Implemented: 'getOut' only (state 10 of the state machine), which refreshes
+  iq_stLVC4000.i_iOut. Nothing else is ever put on the bus.
+
+NOT IMPLEMENTED / INERT:
+  The calibration, ADC coefficient / offset and gain members of
+  ST_SerLVC4000 (q_rADCsl, q_rADCos, q_xCal, q_xFull, q_xZero, q_iGain,
+  q_xAbortCal) are declared and mapped to writable PVs, but no command is
+  ever sent for them, so a write is silently discarded: the conditioner is
+  not calibrated or re-ranged and no error is reported. Implementing one
+  means adding a state that sends the command, a state that waits for its
+  reply, and the reply handling in FB_LVC4000Transaction (which currently
+  only waits for a reply to 'getOut').
+
+History:
+  2026-12-01  Documented that only 'getOut' is implemented and that the
+              calibration / coefficient / gain controls are inert
+              (docs audit task 861).
+*)
 
 (* rising edge trigger *)
 rtExecute(CLK:= i_xExecute);
@@ -50,7 +82,9 @@ CASE iStep OF
     0: (* idle *)
         ;
 
-    (* Get output *)
+    (* Get output - the only implemented command. The calibration, ADC
+       coefficient / offset and gain controls of ST_SerLVC4000 are never sent
+       from this block, so writing those PVs has no effect (see header). *)
     10:
         sCmd := 'getOut';
         fbtrans.i_xExecute := TRUE;

@@ -12,6 +12,19 @@ Usage:
 Pass the array of your LVC4000 structures to the FB, along with your serial RX and TX buffers.
 Also pass the number of LVC-4000 connected to the bus. This must be less than gcMaxLVC4000.
 
+Scope:
+The scan only asks each unit for its output voltage ('getOut' in
+FB_LVC4000SerialDriver), so i_iOut is the only live member of ST_SerLVC4000.
+The calibration, ADC coefficient / offset and gain fields are inert: they are
+exposed as writable PVs but this FB never sends a command for them (see the
+header of FB_LVC4000SerialDriver).
+
+History:
+  2016-07-20  A. Wallace - original.
+  2026-12-01  Documented that only the voltage readback is implemented and
+              that the calibration / gain controls are inert
+              (docs audit task 861).
+
 *)
 VAR_IN_OUT
     iq_astLVC4000: ARRAY[1..gcMaxLVC4000] OF ST_SerLVC4000;

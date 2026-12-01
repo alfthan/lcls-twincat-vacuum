@@ -98,6 +98,10 @@ CASE iStep OF
             q_sResult := CONCAT('In step 20 fbSendString resulted in error: ', INT_TO_STRING(fbSendString.Error));
             iStep := 9000;
         ELSIF NOT fbSendString.Busy THEN
+            (* Only 'getOut' has a reply that is read back; any other command
+               is treated as fire-and-forget and finishes immediately. A
+               calibration / gain command would therefore need its own
+               reply handling here before it can be enabled. *)
             IF i_sCmd = 'getOut' THEN
             iStep := iStep + 10;
             ELSE
