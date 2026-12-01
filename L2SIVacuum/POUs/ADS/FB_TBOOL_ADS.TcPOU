@@ -1,14 +1,29 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TBOOL_ADS" Id="{55de7e0e-296a-42bd-8da3-0dfe79b7395a}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block is created for interface a boolean singal between different PLCs*)
-(* The variable values are read via ADS using the symbol name*)
+    <Declaration><![CDATA[(* Cross-PLC ADS interface for a single boolean signal, read from the peer PLC over ADS.
+Purpose: read the remote boolean symbol and the remote watchdog counter and republish the value (bBool)
+locally together with a single latched error flag (bError).
+Usage: instantiate in the consumer PLC, pass the peer NetId/port/symbol name and the remote watchdog
+counter, and wire i_xReset to an operator acknowledge (PV ERROR_RESET).
+Objectives: a communications or watchdog fault stays visible as bError, and keeps the last-read value
+invalid (bBool FALSE), until it is acknowledged from a healthy link; a transient fault must not disappear.
+History:
+    2026-12-01  Latched fault with explicit acknowledge (audit finding #1469)
+*)
 FUNCTION_BLOCK FB_TBOOL_ADS Extends FB_ADS
 VAR_INPUT
     sNetId : String; //NetID of the Destination PLC controller
     nPort : uint; // port number
     sVarName : string;// the variable name of the declared pip/pin function block.
     iWatchdog:UDINT;//The watchdog variable name written to by the remote plc
+    {attribute 'pytmc' := '
+    pv: ERROR_RESET;
+    io: i;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    '}
+    i_xReset : BOOL; // Acknowledge the latched ADS/watchdog fault; accepted on a rising edge while the link is healthy
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := 'pv: value'}
@@ -52,11 +67,16 @@ fb_CheckWatchdog(
     bWatchdog=> ,
     nLastCnt=> );
 
-bError:= fb_Read.bError OR fb_CheckWatchdog.bWatchdog;
+(*Latched ADS/watchdog fault: set by any ADS read error or watchdog expiry, cleared only by i_xReset*)
+bError := SUPER^.M_WatchAdsFault(
+    xAdsReadError := fb_Read.bError,
+    xWatchdogFault := fb_CheckWatchdog.bWatchdog,
+    xReset := i_xReset);
 tErrorPresent(CLK:=bError);
 
-IF (fb_Read.bError OR fb_CheckWatchdog.bWatchdog) THEN
-    bBool := FALSE; // If there is an error in connection the signal turns to FALSE
+//The boolean is only trusted while no link fault is latched
+IF bError THEN
+    bBool := FALSE; // A latched link fault invalidates the last value read over ADS
 END_IF;
 
 (*Logger*)

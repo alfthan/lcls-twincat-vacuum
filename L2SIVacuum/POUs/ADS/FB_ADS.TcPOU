@@ -1,18 +1,72 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_ADS" Id="{ab53a300-a8c7-4757-a8eb-e10b4abda9ef}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_ADS
+    <Declaration><![CDATA[(* Base function block for the cross-PLC ADS interface blocks.
+Purpose: own the behaviour every ADS interface shares - the fieldbus logger, the error-present edge
+detector used for one-shot logging (tErrorPresent) and the latched link fault (M_WatchAdsFault).
+Usage: derive an interface block (FB_TGCC_ADS, FB_TGPI_ADS, FB_TBOOL_ADS, ...) from FB_ADS and call
+M_WatchAdsFault once per PLC cycle to turn the live ADS-read/watchdog condition into a latched bError.
+Objectives: a communications or watchdog fault stays visible, and keeps dependent validity flags
+invalid, until it is acknowledged from a healthy link.
+History:
+    2026-12-01  Add the latched ADS/watchdog fault and its acknowledge (audit findings #1495, #985, #1469)
+*)
+FUNCTION_BLOCK FB_ADS
 VAR_INPUT
 END_VAR
 VAR_OUTPUT
 END_VAR
 VAR
-     fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.FIELDBUS);
-    tErrorPresent : R_TRIG;
+     fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.FIELDBUS); // Fieldbus logger shared by the derived blocks
+    tErrorPresent : R_TRIG; // Rising edge of the reported error, used for one-shot logging
+    rtAdsFaultReset : R_TRIG; // Rising edge of the fault acknowledge input
+    xAdsFault : BOOL; // Latched ADS link fault, see M_WatchAdsFault
 END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[]]></ST>
     </Implementation>
+    <Method Name="M_WatchAdsFault" Id="{5a3ff43b-372d-4011-8d69-8a8e59f163cc}">
+      <Declaration><![CDATA[METHOD M_WatchAdsFault : BOOL
+(* Latched ADS link fault shared by every cross-PLC ADS interface function block.
+
+Purpose: an interface block must not compute its error output as a live OR of the current ADS read
+error and remote watchdog flag. A transient communications or watchdog fault then disappears on the
+next healthy cycle, so the consuming PLC or EPICS client never samples it and keeps publishing the
+last read value as if it were fresh. Any fault therefore latches here and stays latched.
+
+Usage: call once per PLC cycle with the current ADS read error, the current watchdog flag and the
+acknowledge input, then drive the block's bError output (and any dependent validity flag such as
+IG.xPRESS_OK) from the returned latched state. Do not recompute the error from the live inputs.
+
+Objectives: clear the latch only through the dedicated acknowledge, and only on its rising edge with
+the link healthy again (no ADS read error, no watchdog fault), so a fault cannot be acknowledged away
+while it is still present and a reset that is left on cannot mask a later fault.
+
+History:
+    2026-12-01  Latched fault with explicit acknowledge (audit findings #1495, #985, #1469)
+*)
+VAR_INPUT
+    xAdsReadError : BOOL; // ADS read error of the current cycle
+    xWatchdogFault : BOOL; // Remote-watchdog expiry of the current cycle
+    xReset : BOOL; // Fault acknowledge / reset input
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Clear the latch only on a fresh acknowledge from a healthy link
+rtAdsFaultReset(CLK := xReset);
+IF xAdsFault AND rtAdsFaultReset.Q AND NOT xAdsReadError AND NOT xWatchdogFault THEN
+    xAdsFault := FALSE;
+    fbLogger(sMsg:='ADS interface fault acknowledged and cleared.', eSevr:=TcEventSeverity.Info);
+END_IF
+
+// Latch any ADS read error or watchdog expiry; the derived block reports the cause on the latch edge
+IF (xAdsReadError OR xWatchdogFault) AND NOT xAdsFault THEN
+    xAdsFault := TRUE;
+END_IF
+
+M_WatchAdsFault := xAdsFault;]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

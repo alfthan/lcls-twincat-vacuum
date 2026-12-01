@@ -1,0 +1,106 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_ADS_Test" Id="{e8f30b8d-32b8-482e-ad74-eab036d5f28b}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test for the latched ADS/watchdog fault shared by the cross-PLC ADS interface blocks.
+Purpose: prove that M_WatchAdsFault latches an ADS read error or a watchdog expiry, that the latch
+survives the transient fault disappearing, and that it clears only on a fresh acknowledge with the
+link healthy again.
+Usage: part of the TcUnit suite driven from PRG_Test, one scenario step per PLC cycle.
+Objectives: no transient communications or watchdog fault may be lost, and no acknowledge may
+dismiss a fault that is still present.
+History:
+    2026-12-01  Added with the latched ADS fault (audit findings #1495, #985, #1469)
+*)
+FUNCTION_BLOCK FB_ADS_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    fbAds : FB_ADS; // Instance under test: the base block that owns the latch
+    cycle : INT := 0; // PLC cycle counter that sequences the scenario steps
+    xAdsReadError : BOOL; // Staged ADS read error applied on the next cycle
+    xWatchdogFault : BOOL; // Staged watchdog expiry applied on the next cycle
+    xReset : BOOL; // Staged acknowledge input applied on the next cycle
+    xFault : BOOL; // Latched fault returned by M_WatchAdsFault in the current cycle
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_FaultLatch();
+cycle := cycle + 1;]]></ST>
+    </Implementation>
+    <Method Name="M_FaultLatch" Id="{92f95cfd-e392-40bd-ae2d-1f08fa6b4c75}">
+      <Declaration><![CDATA[METHOD M_FaultLatch
+(* Latch / acknowledge scenario, one step per PLC cycle.
+The inputs staged by the previous step are applied to M_WatchAdsFault here, the latched result is
+checked, and the inputs for the next step are staged.
+History:
+    2026-12-01  Added with the latched ADS fault (audit findings #1495, #985, #1469)
+*)
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Run the shared latch helper once per cycle with the inputs staged by the previous step
+xFault := This^.fbAds.M_WatchAdsFault(xAdsReadError := This^.xAdsReadError,
+                                      xWatchdogFault := This^.xWatchdogFault,
+                                      xReset := This^.xReset);
+
+CASE This^.cycle OF
+    0: // Healthy link, no acknowledge: the latch starts clear
+        TEST('ADS_Latch_StartsClear');
+        AssertFalse(This^.xFault, 'The latched fault must start FALSE on a healthy link');
+        TEST_FINISHED_NAMED('ADS_Latch_StartsClear');
+        This^.xWatchdogFault := TRUE; // Stage a watchdog expiry
+
+    1: // A watchdog expiry latches the fault
+        TEST('ADS_Latch_OnWatchdog');
+        AssertTrue(This^.xFault, 'A watchdog expiry must latch the fault');
+        This^.xWatchdogFault := FALSE; // Stage the link recovering, no acknowledge
+
+    2: // The fault must stay latched after the transient watchdog fault disappears
+        AssertTrue(This^.xFault, 'The latch must hold after a transient watchdog fault disappears');
+        TEST_FINISHED_NAMED('ADS_Latch_OnWatchdog');
+
+    3: // Acknowledge while the fault is still present
+        TEST('ADS_Ack_IgnoredWhileFaulted');
+        This^.xWatchdogFault := TRUE;
+        This^.xReset := TRUE;
+
+    4:
+        AssertTrue(This^.xFault, 'The acknowledge must be ignored while the fault is still present');
+        This^.xWatchdogFault := FALSE; // Link recovers, but the reset input is still held
+
+    5:
+        AssertTrue(This^.xFault, 'A reset input that is held on must not clear the latch on its own');
+        TEST_FINISHED_NAMED('ADS_Ack_IgnoredWhileFaulted');
+        This^.xReset := FALSE;
+
+    6: // A fresh acknowledge, from a healthy link, clears the latch
+        TEST('ADS_Ack_ClearsWhenHealthy');
+        This^.xReset := TRUE;
+
+    7:
+        AssertFalse(This^.xFault, 'A fresh acknowledge from a healthy link must clear the latch');
+        This^.xReset := FALSE;
+
+    8:
+        AssertFalse(This^.xFault, 'The latch must stay clear after the acknowledge is released');
+        TEST_FINISHED_NAMED('ADS_Ack_ClearsWhenHealthy');
+        This^.xAdsReadError := TRUE; // Stage a new fault while the reset input is held on
+        This^.xReset := TRUE;
+
+    9: // A new fault must latch even with the reset input held on
+        TEST('ADS_Latch_RepeatableWhileResetHeld');
+        AssertTrue(This^.xFault, 'A new ADS read error must latch even while the reset input is held');
+        This^.xAdsReadError := FALSE;
+
+    10:
+        AssertTrue(This^.xFault, 'The new fault must stay latched until it is acknowledged');
+        TEST_FINISHED_NAMED('ADS_Latch_RepeatableWhileResetHeld');
+        This^.xReset := FALSE;
+END_CASE]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

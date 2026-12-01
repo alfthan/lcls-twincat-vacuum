@@ -1,15 +1,29 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TGPI_ADS" Id="{784926da-1c7e-4157-a217-23bd3a2c5d2d}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This function block is created for interface devices between different PLC*)
-(* Not all the Variables in the original structure is required, just few signals *)
-(* The variable values are read via ADS using the symbol name*)
+    <Declaration><![CDATA[(* Cross-PLC ADS interface for a pirani gauge (FB_TGPI), read from the peer PLC over ADS.
+Purpose: read the remote gauge structure (the PG of the peer FB_TGPI) and the remote watchdog counter, and republish them
+locally as an ST_VG (IG) plus a single latched error flag (bError).
+Usage: instantiate in the consumer PLC, pass the peer NetId/port/symbol name and the remote watchdog
+counter, and wire i_xReset to an operator acknowledge (PV ERROR_RESET).
+Objectives: a communications or watchdog fault stays visible as bError, and keeps IG.xPRESS_OK FALSE,
+until it is acknowledged from a healthy link; a transient fault must not disappear unobserved.
+History:
+    2026-12-01  Latched fault with explicit acknowledge (audit finding #985)
+*)
 FUNCTION_BLOCK FB_TGPI_ADS Extends FB_ADS
 VAR_INPUT
     sNetId : String; //NetID of the Destination PLC controller
     nPort : uint; // port number
     sVarName : string;// the variable name of the declared gauge function block.
     iWatchdog:UDINT;//The watchdog variable name written to by the remote plc
+    {attribute 'pytmc' := '
+    pv: ERROR_RESET;
+    io: i;
+    field: ZNAM FALSE;
+    field: ONAM TRUE;
+    '}
+    i_xReset : BOOL; // Acknowledge the latched ADS/watchdog fault; accepted on a rising edge while the link is healthy
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := 'pv:'}
@@ -53,11 +67,16 @@ fb_CheckWatchdog(
     bWatchdog=> ,
     nLastCnt=> );
 
-bError:= fb_Read_VG.bError OR fb_CheckWatchdog.bWatchdog;
+(*Latched ADS/watchdog fault: set by any ADS read error or watchdog expiry, cleared only by i_xReset*)
+bError := SUPER^.M_WatchAdsFault(
+    xAdsReadError := fb_Read_VG.bError,
+    xWatchdogFault := fb_CheckWatchdog.bWatchdog,
+    xReset := i_xReset);
 tErrorPresent(CLK:=bError);
 
-IF (fb_Read_VG.bError OR fb_CheckWatchdog.bWatchdog) THEN
-IG.xPRESS_OK := FALSE;
+//The gauge reading is only trusted while no link fault is latched
+IF bError THEN
+    IG.xPRESS_OK := FALSE;
 END_IF;
 
 (*Logger*)
