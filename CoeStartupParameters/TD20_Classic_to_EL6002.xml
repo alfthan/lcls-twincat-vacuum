@@ -5,7 +5,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Baudrate</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32768</Index>
         <SubIndex>17</SubIndex>
@@ -14,7 +14,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Baudrate</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32784</Index>
         <SubIndex>17</SubIndex>
@@ -23,7 +23,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Enable RTS/CTS</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32768</Index>
         <SubIndex>1</SubIndex>
@@ -32,7 +32,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Data frame</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32768</Index>
         <SubIndex>21</SubIndex>
@@ -41,7 +41,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Enable RTS/CTS</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32784</Index>
         <SubIndex>1</SubIndex>
@@ -50,7 +50,7 @@
       <InitCmd>
         <Transition>PS</Transition>
         <Comment>Data frame</Comment>
-        <Timeout>0</Timeout>
+        <Timeout>1000</Timeout>
         <Ccs>1</Ccs>
         <Index>32784</Index>
         <SubIndex>21</SubIndex>
