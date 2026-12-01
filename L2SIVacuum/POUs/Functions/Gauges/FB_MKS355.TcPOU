@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_MKS355" Id="{38a3c8b0-dd29-4080-aa69-774394df5987}" SpecialFunc="None">
     <Declaration><![CDATA[(* This function is for the Hot Cathode MKS 355.
@@ -33,6 +33,14 @@ VAR
     i_xHV_ON AT %I*	: BOOL; //  True when High Voltage is on  // 'TcLinkTo' (EL1084) ^Input
 
     binit:BOOL:=TRUE;
+
+    (* Throttled writeback of the tunables (conv_0955e202f5e6) *)
+    tonPersistWriteback : TON;      // Throttle gate: allows one writeback per cPersistWriteThrottle
+    rVAC_SPLastWritten : REAL;      // Value of IG.rVAC_SP last copied into the persistent rVAC_SP
+    rPRO_SPLastWritten : REAL;      // Value of IG.rPRO_SP last copied into the persistent rPRO_SP
+    rHYS_PRLastWritten : REAL;      // Value of IG.rHYS_PR last copied into the persistent rHYS_PR
+    xAutoOnLastWritten : BOOL;      // Value of IG.xAutoOn last copied into the persistent bAutoRecover
+    xPersistCacheSeeded : BOOL;     // FALSE until the last-written caches are seeded after the first-scan restore
 END_VAR
 
 VAR CONSTANT
@@ -43,6 +51,7 @@ VAR CONSTANT
     rMinPressure: REAL := 1E-10;
     cDefaultPressure : REAL := 0;
     rDeadband : REAL :=1.0;
+    cPersistWriteThrottle : TIME := T#10S; // Minimum interval between two persistent writebacks of the tunables
 END_VAR
 
 VAR PERSISTENT
@@ -188,13 +197,32 @@ IF (SUPER^.bRestorePersistentData) THEN
         IG.xAutoOn := bAutoRecover;
     END_IF;
 END_IF
+(*Seed the last-written caches once, right after the first-scan restore above, so a
+  restore is never mistaken for a change and only a real edit causes a writeback*)
+IF NOT xPersistCacheSeeded THEN
+    xPersistCacheSeeded := TRUE;
+    rVAC_SPLastWritten := IG.rVAC_SP;
+    rPRO_SPLastWritten := IG.rPRO_SP;
+    rHYS_PRLastWritten := IG.rHYS_PR;
+    xAutoOnLastWritten := IG.xAutoOn;
+END_IF
+
+(*Throttled writeback of the tunables (conv_0955e202f5e6): a value is copied into the
+  persistent variable only when it differs from the last-written cache (r*LastWritten)
+  and only on a throttle tick, so a burst of setpoint edits causes at most one write
+  per cPersistWriteThrottle instead of one write per edit. The timer free-runs and
+  tonPersistWriteback.Q is TRUE for a single scan every cPersistWriteThrottle*)
+tonPersistWriteback(IN := NOT tonPersistWriteback.Q, PT := cPersistWriteThrottle);
+
 (*Check if a new value has been written in the structure variable copy it to the persistent variable*)
-IF NOT (IG.rVAC_SP = rVAC_SP)  THEN
+IF tonPersistWriteback.Q AND NOT (IG.rVAC_SP = rVAC_SPLastWritten) THEN
     rVAC_SP := IG.rVAC_SP;
+    rVAC_SPLastWritten := IG.rVAC_SP;
 END_IF;
 
-IF NOT (IG.rPRO_SP = rPRO_SP) THEN
+IF tonPersistWriteback.Q AND NOT (IG.rPRO_SP = rPRO_SPLastWritten) THEN
     rPRO_SP:= IG.rPRO_SP;
+    rPRO_SPLastWritten := IG.rPRO_SP;
 END_IF;
 
 IF NOT (IG.rHYS_PR = rHYS_PR) THEN
