@@ -1,8 +1,24 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_TurboGateValve_ILK_1" Id="{4de2a450-fc41-4873-a7d2-9cd8db4a93ca}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This Function Block evaluates the ILK condition of the Turbo Gate valve *)
-(* The logic Protects the Turbo pump from inlet pressure above the SP*)
+    <Declaration><![CDATA[(*
+    Turbo gate valve interlock - reduced (legacy) variant, inlet over-pressure only.
+
+    Returns TRUE (ILK OK, the gate valve may be opened) only when:
+      1. The turbo pump is not stopped   (i_Turbo.eState <> pumpSTOPPED)
+      2. The turbo pump is not faulted   (i_Turbo.eState <> pumpFAULT)
+      3. The inlet gauge reading is valid and below the inlet pressure SP
+                                         (i_stISG.xPRESS_OK AND i_stISG.rPRESS < i_Turbo.rInletPressureSP)
+
+    WARNING: this function has no backing gauge (i_stBSG) and no roughing pump
+    (ScrollPump) input, so it ignores the backing pressure and cannot tell
+    whether the roughing pump is running. A gate valve wired to this interlock
+    is therefore NOT protected against a backing pressure above SP or against a
+    stopped roughing pump. It also does not exclude pumpSTOPPING (unlike
+    F_TurboGateValve_ILK), so it permits opening while the turbo pump is still
+    spinning down. Use F_TurboGateValve_Protection_ILK (same folder) for the
+    complete turbo gate valve interlock.
+*)
 
 FUNCTION F_TurboGateValve_ILK_1 : BOOL (* function return TRUE when ILK is OK*)
 VAR_INPUT
@@ -13,8 +29,10 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* This Function Block evaluates the ILK condition of the Turbo Gate valve *)
-(* The logic Protects the Turbo pump from inlet pressure above the SP*)
+      <ST><![CDATA[(* Turbo gate valve ILK - reduced (legacy) variant: inlet over-pressure only,
+   and pumpSTOPPING is not excluded. No backing gauge or roughing pump input,
+   so backing pressure and roughing pump speed are NOT checked.
+   See F_TurboGateValve_Protection_ILK for the complete interlock. *)
 F_TurboGateValve_ILK_1 := (NOT (i_Turbo.eState = pumpSTOPPED) AND NOT (i_Turbo.eState = pumpFAULT))
                         AND (i_stISG.xPRESS_OK AND i_stISG.rPRESS < i_Turbo.rInletPressureSP);
 ]]></ST>

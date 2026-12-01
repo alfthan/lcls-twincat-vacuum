@@ -1,24 +1,47 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_TurboGateValve_Protection_ILK" Id="{97c83354-3c90-4840-9b47-f9363c0b62c0}" SpecialFunc="None">
-    <Declaration><![CDATA[(* This Function Block evaluates the ILK condition of the Turbo Gate valve *)
-(* The logic Protects the Turbo pump from inlet pressure above the SP*)
-(* And Protects the Turbo pump from backing pressure above the SP*)
-(* And Protects the Turbo pump in the case of backing pump not running*)
+    <Declaration><![CDATA[(*
+    Turbo gate valve interlock - the complete, supported turbo gate valve ILK.
+
+    Returns TRUE (ILK OK, the gate valve may be opened) only when ALL of the
+    following conditions hold:
+      1. The turbo pump is not stopped           (i_Turbo.eState <> pumpSTOPPED)
+      2. The turbo pump is not stopping          (i_Turbo.eState <> pumpSTOPPING)
+      3. The turbo pump is not faulted           (i_Turbo.eState <> pumpFAULT)
+      4. The inlet gauge reading is valid and below the inlet pressure SP
+                                                 (i_stISG.xPRESS_OK AND i_stISG.rPRESS < i_Turbo.rInletPressureSP)
+      5. The backing gauge reading is valid and below the backing pressure SP
+                                                 (i_stBSG.xPRESS_OK AND i_stBSG.rPRESS < i_Turbo.rBackingPressureSP)
+      6. The roughing (backing) pump is confirmed running
+                                                 (ScrollPump.eState = pumpRUNNING)
+
+    Usage: wire the returned BOOL to the gate valve's external interlock input
+    (e.g. FB_VRC.i_xExtILK_OK). Note the two inputs the inlet-only variants do
+    not have: i_stBSG (backing gauge) and ScrollPump (ST_RoughPump of the
+    roughing pump); without them the turbo pump is protected against inlet
+    over-pressure only, not against a high backing pressure or a stopped
+    roughing pump.
+
+    Related: F_TurboGateValve_ILK and F_TurboGateValve_ILK_1 are reduced
+    (legacy) variants that implement conditions 1-4 only. Prefer this function.
+*)
 
 FUNCTION F_TurboGateValve_Protection_ILK : BOOL (* function return TRUE when ILK is OK*)
 VAR_INPUT
-    i_Turbo : ST_PTM; // Turbo Pump
+    i_Turbo : ST_PTM; // Turbo Pump (state, inlet and backing pressure setpoints)
     i_stISG : ST_VG; //Gauge measuring inlet Pressure e.g Pirani
     i_stBSG : ST_VG; //Gauge measuring backing Pressure e.g Pirani
-    ScrollPump	:	ST_RoughPump; // Roughing pump
+    ScrollPump	:	ST_RoughPump; // Roughing pump, must be confirmed pumpRUNNING
 END_VAR
 VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[(* This Function Block evaluates the ILK condition of the Turbo Gate valve *)
-(* The logic Protects the Turbo pump from inlet pressure above the SP*)
+      <ST><![CDATA[(* Turbo gate valve ILK - the complete, supported turbo gate valve ILK.
+   TRUE only when the turbo pump is not stopped / stopping / faulted, the inlet
+   gauge is valid and below the inlet pressure SP, the backing gauge is valid and
+   below the backing pressure SP, and the roughing pump is confirmed running. *)
 F_TurboGateValve_Protection_ILK := (NOT (i_Turbo.eState = pumpSTOPPED) AND NOT (i_Turbo.eState = pumpSTOPPING) AND NOT (i_Turbo.eState = pumpFAULT))
                         AND (i_stISG.xPRESS_OK AND i_stISG.rPRESS < i_Turbo.rInletPressureSP)
                         AND (i_stBSG.xPRESS_OK AND i_stBSG.rPRESS < i_Turbo.rBackingPressureSP)
