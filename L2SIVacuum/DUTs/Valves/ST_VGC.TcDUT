@@ -1,7 +1,34 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_VGC" Id="{0b7dfc27-9760-4c7a-bad2-fa375ac628b8}">
-    <Declaration><![CDATA[TYPE ST_VGC EXTENDS ST_ValveBase:
+    <Declaration><![CDATA[(*
+    ST_VGC - data and state structure of one Vacuum Gate Valve (VGC).
+
+    Purpose   : Holds everything a gate valve exposes: the EPICS controls,
+                readbacks and position states inherited from ST_ValveBase, the
+                differential-pressure (DP) and at-vacuum interlock setpoints and
+                their results, the alarm bits, the device name and the names of
+                the gauges that supply the interlock.
+    Usage     : Declared once, as FB_VGC.iq_stValve (VAR_OUTPUT carrying the
+                pytmc attribute 'pv:', so every member is published below the
+                valve's PV prefix, e.g. <prefix>:AT_VAC_SP, <prefix>:DP_OK,
+                <prefix>:ILK_DEVICE_US). Read it for diagnostics only - every
+                member is written by FB_VGC; callers must not set it directly.
+                All pressures are in Torr (EGU 'TORR'); rHYST_PERC is a 0..1
+                fraction, not a percentage.
+    Objectives: Provide a single self-describing, EPICS-mapped interface per gate
+                valve, so PV definitions, interlock logic and operator screens
+                never depend on FB_VGC internals, and so every member states its
+                meaning and units well enough to be wired and scaled correctly
+                without reading FB_VGC.
+    History   : 2019-02-07  M. Ghaly    pytmc pragmas and DP/at-vac interlocks
+                2019-12-09  M. Ghaly    VGC fault latching (xERR_*)
+                2020-06-26  M. Ghaly    interlock device names (ILK_DEVICE_US/DS)
+                2026-12-01  Documentation pass: this header added, and xAlmSum,
+                            sDevName, sIlkUSDeviceName, sIlkDSDeviceName
+                            documented (audit finding #1466)
+*)
+TYPE ST_VGC EXTENDS ST_ValveBase:
 STRUCT
 
 
@@ -74,19 +101,19 @@ STRUCT
     io: i;
     '}
     xERR_ExtFault		: 	BOOL;
-    xAlmSum			: 	BOOL;
-    sDevName :STRING;
+    xAlmSum			: 	BOOL;	// Alarm summary of this valve: BOOL, no units, TRUE when any valve alarm (see xERR_SP, xERR_DifPres, xERR_ExtFault) is present. Intended as the roll-up bit for alarm aggregation; FB_VGC does not drive it at present, so read the individual xERR_* bits until an aggregate is implemented.
+    sDevName :STRING;	// Device name of this valve, taken from FB_VGC.i_sDevName (default 'VGC'); STRING, no units. Diagnostic label used in log messages and as the 'veto device' name by the VFS interfaces - informational only, it has no control effect and is not an EPICS device path.
 (*ILK Devices*)
 {attribute 'pytmc' := '
     pv: ILK_DEVICE_US;
     io: i;
     '}
-    sIlkUSDeviceName: STRING;
+    sIlkUSDeviceName: STRING;	// EPICS path (sPath) of the upstream gauge that supplies the upstream side of the DP interlock, FB_VGC.i_stUSG; STRING, no units. Rewritten by FB_VGC every scan and published as ILK_DEVICE_US for operator diagnostics - it names the interlock source, changing it does not re-wire the interlock.
     {attribute 'pytmc' := '
     pv: ILK_DEVICE_DS;
     io: i;
     '}
-    sIlkDSDeviceName: STRING;
+    sIlkDSDeviceName: STRING;	// EPICS path (sPath) of the downstream gauge that supplies the downstream side of the DP interlock, FB_VGC.i_stDSG; STRING, no units. Rewritten by FB_VGC every scan and published as ILK_DEVICE_DS for operator diagnostics - it names the interlock source, changing it does not re-wire the interlock.
 
 END_STRUCT
 END_TYPE]]></Declaration>
