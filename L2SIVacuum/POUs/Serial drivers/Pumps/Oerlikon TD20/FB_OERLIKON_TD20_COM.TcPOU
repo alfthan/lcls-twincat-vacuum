@@ -2,46 +2,126 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_OERLIKON_TD20_COM" Id="{ae5a89f1-436f-4c56-95f2-ee343a4a170c}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_OERLIKON_TD20_COM
+(*
+Polls an Oerlikon TD20 pump controller over the shared serial interface.
+
+Usage: pass the port's RX/TX buffers.  The block keeps one transaction in flight
+and re-issues it as soon as the previous one completes, so astTD20Status is
+refreshed continuously.
+
+A communication fault (driver error or reply time-out) is latched in q_xError with
+an explicit message in q_sResult.  From then on the block issues no further
+transaction, so a dead serial link or an unresponsive pump can no longer be hidden
+by endless silent retries; only a rising edge on i_xAcknowledge clears the fault
+and deliberately retries.
+
+Objectives:
+- bound every serial transaction with tTimeOut and raise a latched fault on expiry
+- keep a live status struct for the pump while the communication is healthy
+
+History:
+2026-12-01 (agent, TASK-827): surface the driver q_xError/q_xTimeout that was
+discarded here, latch it with an explicit time-out message and stop re-issuing the
+transaction until i_xAcknowledge (audit finding 1537).
+*)
+VAR_INPUT
+    /// rising edge acknowledge: the only path that clears the latched q_xError
+    i_xAcknowledge : BOOL;
+END_VAR
 VAR
+    /// maximum wait time for a pump reply before the transaction is faulted
     tTimeOut: TIME := TIME#1S0MS;
     fbTD20SerialDriver: FB_TD20SerialDriver;
-
+    /// shared diagnostics logger (VACUUM subsystem)
+    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.VACUUM);
+    rtAcknowledge : R_TRIG;
+    /// one-shot edge so the latched fault is logged when it appears, not every cycle
+    tFault : R_TRIG;
+    /// 0 = polling, 20 = communication fault latched until i_xAcknowledge
+    iStep : INT;
+    /// prefix of the latched time-out message
+    sTimeoutMsg : STRING := 'TD20 serial communication timeout: no reply from the pump within the time-out period. ';
+    /// prefix of the latched communication error message
+    sCommErrMsg : STRING := 'TD20 serial communication error. ';
 END_VAR
 VAR_IN_OUT
     SerialRXBuffer : ComBuffer;
     SerialTXBuffer : ComBuffer;
 END_VAR
 VAR_OUTPUT
+    /// latched communication fault, cleared only by a rising edge on i_xAcknowledge
+    q_xError : BOOL;
+    /// TRUE when the latched fault was a reply time-out
+    q_xTimeout : BOOL;
+    /// diagnostic message of the latched fault
+    q_sResult : STRING(255);
     astTD20Status: ST_TD20Status;
 END_VAR
-
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[(* This program is called from Serial PTM IO *)
 
-(* scan the pumps one at a time *)//MG???
-fbTD20SerialDriver(
-    i_xExecute:= TRUE,
-    i_tTimeOut:= tTimeOut,
-    i_wControlWord:= 16#0000,
-    iq_stSerialRXBuffer:= SerialRXBuffer,
-    iq_stSerialTXBuffer:= SerialTXBuffer,
-    q_xDone=> ,
-    q_xError=> ,
-    q_xTimeout=> ,
-    q_sResult=> ,
-    q_stStatus=> astTD20Status);
+(* scan the pump, one transaction at a time *)
 
-IF fbTD20SerialDriver.q_xDone
-    OR fbTD20SerialDriver.q_xError
-    OR fbTD20SerialDriver.q_xTimeout THEN
-        (* reset for next time *)
-        fbTD20SerialDriver(i_xExecute:= FALSE, iq_stSerialRXBuffer:= SerialRXBuffer, iq_stSerialTXBuffer:= SerialTXBuffer);
+(* acknowledge of the latched fault: the only path that clears it, and the only way
+   a new transaction is issued again *)
+rtAcknowledge(CLK := i_xAcknowledge);
+IF rtAcknowledge.Q AND iStep = 20 THEN
+    q_xError := FALSE;
+    q_xTimeout := FALSE;
+    q_sResult := '';
+    iStep := 0;
 END_IF
 
+CASE iStep OF
+    0: (* polling: keep one transaction in flight *)
+        fbTD20SerialDriver(
+            i_xExecute:= TRUE,
+            i_tTimeOut:= tTimeOut,
+            i_wControlWord:= 16#0000,
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer,
+            q_stStatus=> astTD20Status);
 
+        IF fbTD20SerialDriver.q_xError OR fbTD20SerialDriver.q_xTimeout THEN
+            (* latch the communication fault: q_xTimeout tells a missing or
+               unresponsive pump apart from a protocol error on the reply *)
+            q_xError := TRUE;
+            q_xTimeout := fbTD20SerialDriver.q_xTimeout;
+            IF q_xTimeout THEN
+                q_sResult := CONCAT(sTimeoutMsg, fbTD20SerialDriver.q_sResult);
+            ELSE
+                q_sResult := CONCAT(sCommErrMsg, fbTD20SerialDriver.q_sResult);
+            END_IF
+            (* drop execute and stop re-issuing; the driver keeps its own fault
+               latched, and only the acknowledge above re-arms it *)
+            fbTD20SerialDriver(
+                i_xExecute:= FALSE,
+                iq_stSerialRXBuffer:= SerialRXBuffer,
+                iq_stSerialTXBuffer:= SerialTXBuffer);
+            iStep := 20;
+        ELSIF fbTD20SerialDriver.q_xDone THEN
+            (* reset for next time *)
+            fbTD20SerialDriver(
+                i_xExecute:= FALSE,
+                iq_stSerialRXBuffer:= SerialRXBuffer,
+                iq_stSerialTXBuffer:= SerialTXBuffer);
+        END_IF
 
-    ]]></ST>
+    20: (* communication fault latched: no transaction is issued until the operator
+           acknowledges with a rising edge on i_xAcknowledge *)
+        fbTD20SerialDriver(
+            i_xExecute:= FALSE,
+            iq_stSerialRXBuffer:= SerialRXBuffer,
+            iq_stSerialTXBuffer:= SerialTXBuffer);
+
+END_CASE
+
+(* log the latched fault once, when it appears *)
+tFault(CLK := q_xError);
+IF tFault.Q THEN
+    fbLogger(sMsg := q_sResult, eSevr := TcEventSeverity.Error);
+END_IF]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>
