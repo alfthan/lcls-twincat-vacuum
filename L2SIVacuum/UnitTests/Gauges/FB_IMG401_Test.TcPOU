@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_IMG401_Test" Id="{7c1a4f2e-3d95-4b68-9a10-5e2f8c4d7b31}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test for FB_IMG401.
+
+Purpose : Exercises the IMG401 cold cathode gauge block without hardware. The test
+          covers the safe startup state and the setpoint validation added by
+          M_ValidateSetpoints (audit finding a78ea089): requested protection,
+          hysteresis and at-vacuum setpoints are clamped to the gauge span before
+          they are allowed to drive IG.q_xHV_DIS.
+
+Usage   : Instantiate once in PRG_Test. The block is stepped once per call, so a test
+          case sets its inputs on one cycle and asserts a few cycles later.
+
+History : 2026-12-01 - Created (audit finding a78ea089-5bf1-457d-bbc7-f2a5da9e103a).
+*)
+FUNCTION_BLOCK FB_IMG401_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+    PG : ST_VG; // Pirani gauge used by the IMG401 protection logic
+    fb_IMG401 : FB_IMG401; // Block under test
+    cycle : INT := 0; // Cycle counter used to sequence the test cases
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_INIT();
+M_CheckSetpointClamp();
+This^.fb_IMG401(PG:=This^.PG);
+cycle := cycle + 1;]]></ST>
+    </Implementation>
+    <Method Name="M_INIT" Id="{b1d6c74a-2f38-4e05-8c9a-17ab5e93cd42}">
+      <Declaration><![CDATA[METHOD M_INIT
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[(* Gauge comes up with the high voltage switch off and no HV enabled *)
+TEST('IMG401_Startup');
+This^.PG.rPRESS := 1E-4;
+This^.PG.xPRESS_OK := TRUE;
+// Keep the unit test free of event logging
+fb_IMG401.IG.xLog := FALSE;
+IF (cycle = 3) THEN
+    AssertFalse(This^.fb_IMG401.IG.xHV_SW, 'IMG401 xHV_SW is set at startup');
+    AssertFalse(This^.fb_IMG401.IG.q_xHV_DIS, 'IMG401 q_xHV_DIS is set at startup');
+    TEST_FINISHED_NAMED('IMG401_Startup');
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_CheckSetpointClamp" Id="{4e8b3a5f-61cd-4a72-b0d3-9c58f2e1a607}">
+      <Declaration><![CDATA[METHOD M_CheckSetpointClamp
+(* Checks that the requested setpoints are clamped to the gauge span and that
+   in-range requests are passed through unchanged. *)
+VAR
+    rExpected : REAL; // Expected setpoint after validation
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[CASE This^.cycle OF
+    4:
+        // Requested setpoints far above the span the 401 log output can report
+        TEST('IMG401_Setpoint_Clamp_High');
+        This^.fb_IMG401.IG.rPRO_SP := 1E6;
+        This^.fb_IMG401.IG.rHYS_PR := 1E6;
+        This^.fb_IMG401.IG.rVAC_SP := 1E6;
+
+    6:
+        rExpected := 1.0; // rMaxPressure, the 10V end of the log output span
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rPRO_SP, 1E-6, 'IMG401 rPRO_SP not clamped to the gauge span');
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rVAC_SP, 1E-6, 'IMG401 rVAC_SP not clamped to the gauge span');
+        // rPRO_SP + rHYS_PR must stay inside the span, so the hysteresis collapses to 0
+        rExpected := 0.0;
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rHYS_PR, 1E-9, 'IMG401 rHYS_PR not clamped so that PRO_SP + SP_HYS stays in span');
+        TEST_FINISHED_NAMED('IMG401_Setpoint_Clamp_High');
+
+    8:
+        // Requested setpoints below the span, they must be clamped up to the low limit
+        TEST('IMG401_Setpoint_Clamp_Low');
+        This^.fb_IMG401.IG.rPRO_SP := -5.0;
+        This^.fb_IMG401.IG.rHYS_PR := -5.0;
+        This^.fb_IMG401.IG.rVAC_SP := -5.0;
+
+    10:
+        rExpected := 1E-10; // rMinPressure, the 0V end of the log output span
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rPRO_SP, 1E-12, 'IMG401 rPRO_SP not clamped up to the gauge span');
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rVAC_SP, 1E-12, 'IMG401 rVAC_SP not clamped up to the gauge span');
+        // A negative hysteresis would invert the protection, it collapses to 0
+        rExpected := 0.0;
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rHYS_PR, 1E-9, 'IMG401 negative rHYS_PR not clamped to 0');
+        TEST_FINISHED_NAMED('IMG401_Setpoint_Clamp_Low');
+
+    12:
+        // In-range setpoints are passed through unchanged
+        TEST('IMG401_Setpoint_InRange');
+        This^.fb_IMG401.IG.rPRO_SP := 1E-3;
+        This^.fb_IMG401.IG.rHYS_PR := 1E-4;
+        This^.fb_IMG401.IG.rVAC_SP := 1E-2;
+
+    14:
+        rExpected := 1E-3;
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rPRO_SP, 1E-9, 'IMG401 rPRO_SP changed although it was in range');
+        rExpected := 1E-4;
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rHYS_PR, 1E-9, 'IMG401 rHYS_PR changed although it was in range');
+        rExpected := 1E-2;
+        AssertEquals_REAL(rExpected, This^.fb_IMG401.IG.rVAC_SP, 1E-9, 'IMG401 rVAC_SP changed although it was in range');
+        TEST_FINISHED_NAMED('IMG401_Setpoint_InRange');
+END_CASE]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

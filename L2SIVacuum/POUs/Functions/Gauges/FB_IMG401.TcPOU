@@ -8,6 +8,14 @@ IMG401-to-EP box interface because the EP boxes do not natively support the 5v I
 signals on the gauge.
 
 This function provides ILK and Set Point Protection for the hot Cathode.
+
+The requested protection and at-vacuum setpoints (PRO_SP, SP_HYS, VAC_SP) are
+validated and clamped to the configured limits and the gauge span before they are
+used to drive the high voltage output, see M_ValidateSetpoints.
+
+History:
+2026-12-01 - Added validation and clamping of PRO_SP, SP_HYS and VAC_SP
+             (audit finding a78ea089-5bf1-457d-bbc7-f2a5da9e103a).
 *)
 
 FUNCTION_BLOCK FB_IMG401 EXTENDS FB_GaugeBase
@@ -37,6 +45,7 @@ VAR
     i_xHV_ON AT %I*	: BOOL; //  True when High Voltage is on  // 'TcLinkTo' (EL1084) ^Input
 //	i_xDisc_Active AT %I* : BOOL;// Discharge Current Active // 'TcLinkTo' (EL1124) ^Input
     binit:BOOL:=TRUE;
+    xSPClamped : BOOL; // TRUE while a setpoint was clamped in the previous cycle, used to log once
 END_VAR
 
 VAR CONSTANT
@@ -45,7 +54,8 @@ VAR CONSTANT
     vTorr : REAL := 10;
     vGaugeOff: REAL := 10;
     //vNoDischarge: REAL := 9.3;
-    rMinPressure: REAL := 1E-10;
+    rMinPressure: REAL := 1E-10; // Lowest pressure the 401 log output can report, 10^(0V - 1V/decade) Torr
+    rMaxPressure: REAL := 1.0;   // Highest pressure the 401 log output can report, 10^(10V - 1V/decade) Torr
     cDefaultPressure : REAL := 0;
     rDeadband : REAL :=1.0;
 END_VAR
@@ -92,6 +102,17 @@ ELSE
 END_IF
 
 
+
+(* Validate and clamp the requested setpoints against the configured limits and the
+   gauge span before they are allowed to drive the high voltage output *)
+IF NOT This^.M_ValidateSetpoints() THEN
+    IF IG.xLog AND NOT xSPClamped THEN
+        fbLogger(sMsg:='Ion gauge setpoint out of range, clamped to gauge span.', eSevr:=TcEventSeverity.Warning);
+    END_IF
+    xSPClamped := TRUE;
+ELSE
+    xSPClamped := FALSE;
+END_IF
 
 (* Ion Gauge Protection Functions *)
 (* If the PG pressure is greater than the VG.PRO_SP then the gauge is disabled *)
@@ -274,6 +295,53 @@ END_VAR
       <Implementation>
         <ST><![CDATA[This^.iTermBits := TermBits;
 ]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_ValidateSetpoints" Id="{2f6b1e0a-9c47-4d1e-8a1b-6c0f5d2e7a91}">
+      <Declaration><![CDATA[METHOD M_ValidateSetpoints : BOOL
+(* Validates and clamps the requested setpoints against the configured limits and the
+   gauge span.
+
+   Purpose : An out-of-range setpoint must never drive IG.q_xHV_DIS or the xAT_VAC
+             evaluation. rPRO_SP and rVAC_SP are limited to the span the 401 log
+             output can report (rMinPressure..rMaxPressure). rHYS_PR is limited so
+             that the turn off threshold rPRO_SP + rHYS_PR stays inside that span.
+
+   Usage   : Called once per cycle from the body, before the HV protection logic, so
+             the clamped values are also the ones written back to the persistent store.
+
+   Return  : FALSE when at least one setpoint had to be clamped in this call.
+
+   History : 2026-12-01 - Created (audit finding a78ea089-5bf1-457d-bbc7-f2a5da9e103a).
+*)
+VAR
+    rClamped : REAL; // Requested setpoint after limiting, compared against the request
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[M_ValidateSetpoints := TRUE;
+
+(* Protection setpoint: must lie inside the span the gauge can report *)
+rClamped := LIMIT(rMinPressure, IG.rPRO_SP, rMaxPressure);
+IF (rClamped <> IG.rPRO_SP) THEN
+    IG.rPRO_SP := rClamped;
+    M_ValidateSetpoints := FALSE;
+END_IF
+
+(* Hysteresis: must not be negative and must keep the turn off threshold
+   (rPRO_SP + rHYS_PR) inside the gauge span, otherwise the protection never trips *)
+rClamped := LIMIT(0.0, IG.rHYS_PR, (rMaxPressure - IG.rPRO_SP));
+IF (rClamped <> IG.rHYS_PR) THEN
+    IG.rHYS_PR := rClamped;
+    M_ValidateSetpoints := FALSE;
+END_IF
+
+(* At vacuum setpoint: must lie inside the span the gauge can report *)
+rClamped := LIMIT(rMinPressure, IG.rVAC_SP, rMaxPressure);
+IF (rClamped <> IG.rVAC_SP) THEN
+    IG.rVAC_SP := rClamped;
+    M_ValidateSetpoints := FALSE;
+END_IF]]></ST>
       </Implementation>
     </Method>
   </POU>
